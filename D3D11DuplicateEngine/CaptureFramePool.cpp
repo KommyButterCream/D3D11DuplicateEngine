@@ -3,6 +3,7 @@
 
 #include <array>   // for std::array
 #include <mutex>   // for std::mutex, std::lock_guard, std::unique_lock
+#include <cstdint> // for std::int32_t
 #include <utility> // for std::move
 
 using Microsoft::WRL::ComPtr;
@@ -143,7 +144,7 @@ void CaptureFramePool::Drain()
     m_drained.wait(lock, [this] { return m_leaseCount == 0; });
 }
 
-int CaptureFramePool::Reserve()
+std::int32_t CaptureFramePool::Reserve()
 {
     // 생산자가 빈 슬롯 하나를 예약
     // 예약 후 해당 슬롯에 프레임 텍스처를 복사한다.
@@ -165,7 +166,7 @@ int CaptureFramePool::Reserve()
         // 3) 소비자가 사용하지 않는 슬롯
         // 세 가지 조건을 만족해야 한다.
 
-        const int index = (m_latest + static_cast<int>(offset)) % static_cast<int>(SlotCount);
+        const std::int32_t index = (m_latest + static_cast<std::int32_t>(offset)) % static_cast<std::int32_t>(SlotCount);
 
         Slot& slot = m_slots[index];
 
@@ -185,7 +186,7 @@ int CaptureFramePool::Reserve()
     return -1;
 }
 
-void CaptureFramePool::CancelReservation(int index)
+void CaptureFramePool::CancelReservation(std::int32_t index)
 {
     // 생산자가 쓰려고 예약한 슬롯을 돌려놓음
     // GPU 작업을 제출하지 않은 예약을 취소
@@ -195,9 +196,9 @@ void CaptureFramePool::CancelReservation(int index)
     m_slots[index].busy = false;
 }
 
-HRESULT CaptureFramePool::AcquireSlotMutex(int slotId, DWORD timeoutMs)
+HRESULT CaptureFramePool::AcquireSlotMutex(std::int32_t slotId, DWORD timeoutMs)
 {
-	if (slotId < 0 || slotId >= static_cast<int>(SlotCount))
+	if (slotId < 0 || slotId >= static_cast<std::int32_t>(SlotCount))
 	{
 		return E_INVALIDARG;
 	}
@@ -211,9 +212,9 @@ HRESULT CaptureFramePool::AcquireSlotMutex(int slotId, DWORD timeoutMs)
 	return mutex->AcquireSync(FRAME_POOL_MUTEX_KEY, timeoutMs);
 }
 
-HRESULT CaptureFramePool::SubmitCopy(ID3D11DeviceContext& context, int slotId, ID3D11Texture2D& source)
+HRESULT CaptureFramePool::SubmitCopy(ID3D11DeviceContext& context, std::int32_t slotId, ID3D11Texture2D& source)
 {
-	if (slotId < 0 || slotId >= static_cast<int>(SlotCount))
+	if (slotId < 0 || slotId >= static_cast<std::int32_t>(SlotCount))
 	{
 		return E_INVALIDARG;
 	}
@@ -232,9 +233,9 @@ HRESULT CaptureFramePool::SubmitCopy(ID3D11DeviceContext& context, int slotId, I
 	return S_OK;
 }
 
-HRESULT CaptureFramePool::ReleaseSlotMutex(int slotId)
+HRESULT CaptureFramePool::ReleaseSlotMutex(std::int32_t slotId)
 {
-	if (slotId < 0 || slotId >= static_cast<int>(SlotCount))
+	if (slotId < 0 || slotId >= static_cast<std::int32_t>(SlotCount))
 	{
 		return E_INVALIDARG;
 	}
@@ -248,9 +249,9 @@ HRESULT CaptureFramePool::ReleaseSlotMutex(int slotId)
 	return mutex->ReleaseSync(FRAME_POOL_MUTEX_KEY);
 }
 
-HRESULT CaptureFramePool::CheckCopyCompleted(ID3D11DeviceContext& context, int slotId)
+HRESULT CaptureFramePool::CheckCopyCompleted(ID3D11DeviceContext& context, std::int32_t slotId)
 {
-	if (slotId < 0 || slotId >= static_cast<int>(SlotCount))
+	if (slotId < 0 || slotId >= static_cast<std::int32_t>(SlotCount))
 	{
 		return E_INVALIDARG;
 	}
@@ -264,14 +265,14 @@ HRESULT CaptureFramePool::CheckCopyCompleted(ID3D11DeviceContext& context, int s
 	return context.GetData(query, nullptr, 0, D3D11_ASYNC_GETDATA_DONOTFLUSH);
 }
 
-bool CaptureFramePool::Publish(int index, const DXGI_OUTDUPL_FRAME_INFO& frameInfo)
+bool CaptureFramePool::Publish(std::int32_t index, const DXGI_OUTDUPL_FRAME_INFO& frameInfo)
 {
     // 복사가 끝난 슬롯을 최신 프레임으로 공개
     std::lock_guard<std::mutex> lock(m_mutex);
 
     if (!m_open ||
         index < 0 ||
-        index >= static_cast<int>(SlotCount) ||
+        index >= static_cast<std::int32_t>(SlotCount) ||
         !m_slots[index].busy)
     {
         return false;
@@ -358,7 +359,7 @@ CaptureFramePool::CapturedFrameHandle CaptureFramePool::AcquireFrame()
 	ID3D11Texture2D* texture = m_resources[lease.slotId].texture.Get();
 	if (!texture)
 	{
-		Release(lease, [](int) {return true; });
+		Release(lease, [](std::int32_t) {return true; });
 		return {};
 	}
 
@@ -380,7 +381,7 @@ bool CaptureFramePool::ReleaseFrame(CapturedFrameHandle& handle)
 	const Lease lease = { handle.slotId, handle.frameId, handle.generation, handle.leaseId };
 
 	// 릴리즈 람다식 수행
-	const bool released = Release(lease, [this, &handle](int slotId)
+	const bool released = Release(lease, [this, &handle](std::int32_t slotId)
 		{
 			if (!handle.texture || handle.texture != m_resources[slotId].texture.Get())
 			{

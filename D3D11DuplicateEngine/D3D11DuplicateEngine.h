@@ -5,7 +5,7 @@
 
 #include <memory> // for std::unique_ptr
 #include <atomic> // for std::atomic
-#include <cstdint> // for std::uint32_t, std::uint64_t
+#include <cstdint> // for std::int32_t, std::uint32_t, std::uint64_t
 
 #include "CommonTypes.h"
 #include "FrameLease.h"
@@ -107,7 +107,7 @@ private:
 		const DXGI_OUTDUPL_FRAME_INFO& frameInfo);
 
 	// S_OK: 복사 완료, S_FALSE: 정지 요청, 실패 HRESULT: GPU 오류 또는 시간 초과.
-	HRESULT WaitForFrameSlotCopy(int slotId);
+	HRESULT WaitForFrameSlotCopy(std::int32_t slotId);
 
 	// 상태 / 이벤트 / 오류 기록
 	void SetCaptureState(CaptureState state);

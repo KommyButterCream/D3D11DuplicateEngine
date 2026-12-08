@@ -3,6 +3,7 @@
 #include "CaptureFramePool.h"
 
 #include <cassert> // for assert
+#include <cstdint> // for std::int32_t, std::uint64_t
 #include <utility> // for std::exchange
 
 FrameLease::~FrameLease() noexcept
@@ -46,7 +47,7 @@ ID3D11Texture2D* FrameLease::GetTexture() const noexcept
     return m_handle.texture;
 }
 
-LONG FrameLease::GetSlotId() const noexcept
+std::int32_t FrameLease::GetSlotId() const noexcept
 {
     return m_handle.slotId;
 }

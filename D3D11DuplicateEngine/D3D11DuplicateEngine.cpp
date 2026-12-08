@@ -9,7 +9,7 @@
 using Microsoft::WRL::ComPtr;
 
 #include <memory> // for std::make_unique
-#include <cstdint> // for std::uint32_t, std::uint64_t
+#include <cstdint> // for std::int32_t, std::uint32_t, std::uint64_t
 
 namespace
 {
@@ -556,7 +556,7 @@ HRESULT D3D11DuplicateEngine::CopyCaptureTextureToPool(ID3D11Texture2D* captured
 	}
 
 	// 풀에서 사용 가능한 슬롯을 하나 예약한다.
-	const int slotId = m_capturePool->Reserve();
+	const std::int32_t slotId = m_capturePool->Reserve();
 	if (slotId < 0)
 	{
 		return S_FALSE;
@@ -640,7 +640,7 @@ HRESULT D3D11DuplicateEngine::CopyCaptureTextureToPool(ID3D11Texture2D* captured
 	return m_capturePool->Publish(slotId, frameInfo) ? S_OK : S_FALSE;
 }
 
-HRESULT D3D11DuplicateEngine::WaitForFrameSlotCopy(int slotId)
+HRESULT D3D11DuplicateEngine::WaitForFrameSlotCopy(std::int32_t slotId)
 {
 	// 슬롯에 텍스처 복사가 완료되었는지 확인
 	// SubmitCopy 가 성공했다고 GPU 복사가 끝난 것이 아니므로 Query 로 확인한다.

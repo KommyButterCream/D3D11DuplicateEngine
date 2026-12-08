@@ -38,13 +38,11 @@ enum class CaptureEventCode : std::uint32_t
 // 캡처 스레드에서 호출된다. 블로킹 작업을 하면 안 된다.
 using CaptureEventCallback = void(*)(CaptureEventCode code, HRESULT hr, void* userData);
 
-// 공유 프레임 풀의 keyed mutex 규약.
-//
+// 공유 프레임 풀의 keyed mutex 규약
 // 키를 하나만 쓴다. 생산자 키 / 소비자 키를 번갈아 쓰는 방식은 두 쪽이
 // 반드시 짝을 맞춰 주고받을 때만 성립하는데, 이 풀은 latest-only 로
 // 소비되어 "소비자가 손도 대지 않은 채 버려지는 프레임" 이 정상 경로다.
 // 그때 키가 소비자 쪽에 걸린 채 남아 그 슬롯이 영구히 죽는다.
-//
 // 논리적 소유권은 CaptureFramePool의 lease가 관리한다.
 // keyed mutex는 서로 다른 device의 GPU 접근을 직렬화한다.
 constexpr UINT64 FRAME_POOL_MUTEX_KEY = 0;

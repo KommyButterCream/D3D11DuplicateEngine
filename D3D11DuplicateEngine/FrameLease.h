@@ -1,6 +1,6 @@
 #pragma once
 
-#include <cstdint> // for std::uint64_t
+#include <cstdint> // for std::int32_t, std::uint64_t
 
 #include "CommonTypes.h"
 
@@ -25,7 +25,7 @@ public:
     // 빌린 포인터다. 호출자가 Release하지 않으며 사용권 유지 중에만 사용한다.
     D3D11_DUPLICATE_ENGINE_API ID3D11Texture2D* GetTexture() const noexcept;
 
-    D3D11_DUPLICATE_ENGINE_API LONG GetSlotId() const noexcept;
+    D3D11_DUPLICATE_ENGINE_API std::int32_t GetSlotId() const noexcept;
 
     D3D11_DUPLICATE_ENGINE_API std::uint64_t GetFrameId() const noexcept;
 
@@ -41,7 +41,7 @@ private:
     struct CapturedFrameHandle
     {
         ID3D11Texture2D* texture = nullptr;
-        LONG slotId = -1;
+        std::int32_t slotId = -1;
         std::uint64_t frameId = 0;
         std::uint64_t generation = 0;
         std::uint64_t leaseId = 0;

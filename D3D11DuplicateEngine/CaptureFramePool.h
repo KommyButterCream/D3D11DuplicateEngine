@@ -4,7 +4,7 @@
 #include <atomic> // for std::atomic_uint64_t
 #include <condition_variable> // for std::condition_variable
 #include <cstddef> // for std::size_t
-#include <cstdint> // for std::uint64_t
+#include <cstdint> // for std::int32_t, std::uint64_t
 #include <mutex> // for std::mutex, std::lock_guard
 
 #include <wrl/client.h>
@@ -36,7 +36,7 @@ public:
     // 슬롯을 사용하는 소비자의 사용권, 사용중이니 덮어쓰지 말라는 기록
     struct Lease
     {
-        int slotId = -1;
+        std::int32_t slotId = -1;
         std::uint64_t frameId = 0;
         std::uint64_t generation = 0;   // 이전 실행에서 받은 Lease 와 구분하기 위한 generation
         std::uint64_t leaseId = 0;
@@ -51,13 +51,13 @@ public:
     void Drain();
 
     // 생산자: 예약, GPU 복사, 완료 확인, 발행
-    int Reserve();
-    void CancelReservation(int index);
-    HRESULT AcquireSlotMutex(int slotId, DWORD timeoutMs);
-    HRESULT SubmitCopy(ID3D11DeviceContext& context, int slotId, ID3D11Texture2D& source);
-    HRESULT ReleaseSlotMutex(int slotId);
-    HRESULT CheckCopyCompleted(ID3D11DeviceContext& context, int slotId);
-    bool Publish(int index, const DXGI_OUTDUPL_FRAME_INFO& frameInfo = {});
+    std::int32_t Reserve();
+    void CancelReservation(std::int32_t index);
+    HRESULT AcquireSlotMutex(std::int32_t slotId, DWORD timeoutMs);
+    HRESULT SubmitCopy(ID3D11DeviceContext& context, std::int32_t slotId, ID3D11Texture2D& source);
+    HRESULT ReleaseSlotMutex(std::int32_t slotId);
+    HRESULT CheckCopyCompleted(ID3D11DeviceContext& context, std::int32_t slotId);
+    bool Publish(std::int32_t index, const DXGI_OUTDUPL_FRAME_INFO& frameInfo = {});
 
     // 소비자 사용권 획득과 내부 사용권 기록 처리
     [[nodiscard]] FrameLease AcquireLease();
@@ -152,6 +152,6 @@ private:
     std::uint64_t m_frameId = 0;
     std::uint64_t m_nextLeaseId = 0;
 
-    int m_latest = -1;      // 복사가 완료되어 소비 가능한 최신 프레임 인덱스 번호
+    std::int32_t m_latest = -1;      // 복사가 완료되어 소비 가능한 최신 프레임 인덱스 번호
     bool m_open = false;
 };
