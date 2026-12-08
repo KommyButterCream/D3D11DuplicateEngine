@@ -1,10 +1,10 @@
-﻿#pragma once
+#pragma once
 
 #define WIN32_LEAN_AND_MEAN
 #include <Windows.h>
 #include <d3d11_1.h>
 #include <dxgi1_2.h>
-#include <stdint.h>
+#include <stdint.h> // for uint32_t, uint64_t
 
 // 캡처된 프레임의 결과물
 struct CaptureFrameResult
@@ -20,25 +20,17 @@ struct CaptureFrameResult
 // 캡처 파이프라인의 진행 상태.
 enum class CaptureState : uint32_t
 {
-	Idle = 0,       // 아직 초기화되지 않음
-	Running,        // 정상 캡처 중
-	Reconnecting,   // duplication 재연결 시도 중
-	Faulted,        // 복구 불가. Shutdown 후 Initialize 가 필요하다.
+	Idle = 0,
+	Running = 1,
+	Faulted = 3, // 기존 호스트 ABI 값을 유지한다. 2는 사용하지 않는다.
 };
 
-// 상위에 알리는 사건. AcquireNextFrame 타임아웃처럼 정상 범주의
-// 일시적 상황은 통지하지 않는다.
 enum class CaptureEventCode : uint32_t
 {
 	None = 0,
-	AccessLost,        // duplication 접근 상실. 엔진이 자동 재연결에 들어간다.
-	Reconnecting,      // 재연결이 길어지는 중(주기적으로 한 번씩만 통지)
-	Reconnected,       // 재연결 성공. 캡처가 재개된다.
-	ModeChanged,       // 해상도가 바뀌어 프레임 리소스를 다시 만들었다.
-	                   // 이전에 받아간 텍스처와 공유 핸들은 무효다.
-	DeviceRemoved,     // D3D 디바이스 상실.
-	DeviceRecreated,   // 디바이스 재생성 성공. 이전 텍스처는 모두 무효다.
-	Faulted,           // 복구 불가. 캡처 스레드가 유휴 상태로 전환된다.
+	AccessLost = 1,
+	DeviceRemoved = 5,
+	Faulted = 7,
 };
 
 // 캡처 스레드에서 호출된다. 블로킹 작업을 하면 안 된다.
@@ -51,19 +43,9 @@ struct CaptureStats
 	uint64_t droppedFrames = 0;         // 소비자가 밀려 버린 프레임
 	uint64_t timeoutCount = 0;          // AcquireNextFrame 타임아웃 횟수
 	uint64_t accessLostCount = 0;       // duplication 접근 상실 횟수
-	uint64_t reconnectCount = 0;        // 재연결 성공 횟수
-	uint64_t deviceRecreateCount = 0;   // 디바이스 재생성 횟수
 	uint64_t invalidReleaseCount = 0;   // 잘못된 핸들 반납 횟수(호출자 버그 지표)
 	HRESULT lastError = S_OK;
 };
-
-enum FrameStatus : LONG
-{
-	EMPTY = 0,
-	READY,
-	BUSY,
-};
-
 
 // 공유 프레임 풀의 keyed mutex 규약.
 //
@@ -72,9 +54,8 @@ enum FrameStatus : LONG
 // 소비되어 "소비자가 손도 대지 않은 채 버려지는 프레임" 이 정상 경로다.
 // 그때 키가 소비자 쪽에 걸린 채 남아 그 슬롯이 영구히 죽는다.
 //
-// 키 하나면 어느 쪽이든 아무 때나 잡을 수 있고, 논리적 소유권은 슬롯의
-// status / referenceCount 가 이미 처리한다. keyed mutex 는 디바이스 간
-// GPU 동기화만 맡으면 되고 그게 원래 필요한 전부다.
+// 논리적 소유권은 CaptureFramePoolState의 lease가 관리한다.
+// keyed mutex는 서로 다른 device의 GPU 접근을 직렬화한다.
 constexpr UINT64 FRAME_POOL_MUTEX_KEY = 0;
 
 // 잡지 못하면 그 프레임을 버린다. INFINITE 는 쓰지 않는다 —
@@ -84,8 +65,7 @@ struct CapturedFrameSlot
 {
 	ID3D11Texture2D* texture = nullptr;
 	
-	// 프레임 풀을 다른 D3D11 디바이스와 공유할 때만 채워진다.
-	// (SetFramePoolSharable)
+	// 초기화된 슬롯은 NT 공유 핸들과 keyed mutex를 보유한다.
 	//
 	// sharedHandle 은 소비자가 OpenSharedResource1 로 열어 갈 핸들이고,
 	// keyedMutex 는 이 텍스처를 건드리는 모든 디바이스가 공유하는 동기화
@@ -95,15 +75,14 @@ struct CapturedFrameSlot
 	IDXGIKeyedMutex* keyedMutex = nullptr;
 	ID3D11Query* copyDoneQuery = nullptr;
 	DXGI_OUTDUPL_FRAME_INFO frameInfo = {};
-
-	volatile LONG referenceCount = 0;
-	volatile LONG status = FrameStatus::EMPTY;
-	volatile LONG64 frameId = 0;
 };
 
+// 복사는 소유권 추가가 아니다. 획득한 lease마다 정확히 한 번 반납한다.
 struct CapturedFrameHandle
 {
 	ID3D11Texture2D* texture = nullptr;
 	LONG slotId = -1;
 	uint64_t frameId = 0ULL;
+	uint64_t generation = 0;
+	uint64_t leaseId = 0;
 };
