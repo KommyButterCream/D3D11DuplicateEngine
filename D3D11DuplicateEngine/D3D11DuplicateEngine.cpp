@@ -78,7 +78,7 @@ bool D3D11DuplicateEngine::Initialize(D3D11RenderEngine& captureEngine, const Ca
 	// 장치 생성과 gate 설정은 호스트가 완료한 상태로 전달한다.
 	m_D3D11Engine = &captureEngine;
 
-	::WriteRelease64(&m_captureFPS, static_cast<LONG64>(config.targetFps));
+	m_captureFPS.store(config.targetFps);
 
 	const HRESULT hr = InitializeDuplication(config.outputIndex);
 	if (FAILED(hr))
@@ -103,7 +103,7 @@ bool D3D11DuplicateEngine::Initialize(D3D11RenderEngine& captureEngine, const Ca
 	m_started = false;
 
 	RecordError(S_OK);
-	::InterlockedExchange(&m_initialized, TRUE);
+	m_initialized.store(true);
 	SetCaptureState(CaptureState::Running);
 
 	return true;
@@ -133,7 +133,7 @@ void D3D11DuplicateEngine::Shutdown()
 	// 외부 엔진은 삭제하지 않고 연결만 해제한다.
 	m_D3D11Engine = nullptr;
 
-	::InterlockedExchange(&m_initialized, FALSE);
+	m_initialized.store(false);
 	SetCaptureState(CaptureState::Idle);
 }
 
@@ -253,12 +253,7 @@ bool D3D11DuplicateEngine::StartThread()
 
 	if (!m_duplicateThread)
 	{
-		m_duplicateThread = new D3D11DuplicateThread(this);
-
-		if (!m_duplicateThread)
-		{
-			return false;
-		}
+		m_duplicateThread = std::make_unique<D3D11DuplicateThread>(this);
 	}
 
 	m_started = m_duplicateThread->Start();
@@ -281,9 +276,9 @@ void D3D11DuplicateEngine::StopThread()
 		return;
 	}
 
+	// 스레드 정지 처리를 마친 뒤 객체를 해제한다.
 	m_duplicateThread->Stop();
-	delete m_duplicateThread;
-	m_duplicateThread = nullptr;
+	m_duplicateThread.reset();
 
 	if (GetCaptureState() != CaptureState::Faulted)
 	{
@@ -610,12 +605,12 @@ FrameLease D3D11DuplicateEngine::AcquireLatestFrame()
 
 void D3D11DuplicateEngine::SetCaptureState(CaptureState state)
 {
-	::InterlockedExchange(&m_captureState, static_cast<LONG>(state));
+	m_captureState.store(state);
 }
 
 void D3D11DuplicateEngine::RecordError(HRESULT hr)
 {
-	::InterlockedExchange(&m_lastError, static_cast<LONG>(hr));
+	m_lastError.store(hr);
 }
 
 void D3D11DuplicateEngine::NotifyEvent(CaptureEventCode code, HRESULT hr)
@@ -653,17 +648,17 @@ bool D3D11DuplicateEngine::SleepUnlessStopping(uint32_t milliseconds)
 
 HRESULT D3D11DuplicateEngine::GetLastCaptureError() const
 {
-	return static_cast<HRESULT>(::ReadAcquire(&m_lastError));
+	return m_lastError.load();
 }
 
 uint64_t D3D11DuplicateEngine::GetTargetFps() const
 {
-	return static_cast<uint64_t>(::ReadAcquire64(&m_captureFPS));
+	return m_captureFPS.load();
 }
 
 CaptureState D3D11DuplicateEngine::GetCaptureState() const
 {
-	return static_cast<CaptureState>(::ReadAcquire(&m_captureState));
+	return m_captureState.load();
 }
 
 bool D3D11DuplicateEngine::IsImmediateContextGateEnabled() const

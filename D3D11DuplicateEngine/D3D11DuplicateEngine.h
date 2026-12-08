@@ -6,6 +6,8 @@
 #include <stdint.h> // for uint32_t, uint64_t
 
 #include <memory> // for std::unique_ptr
+#include <atomic> // for std::atomic
+#include <cstdint> // for std::uint64_t
 
 #include "CommonTypes.h"
 #include "FrameLease.h"
@@ -17,10 +19,6 @@ struct IDXGIOutput1;
 struct IDXGIOutputDuplication;
 
 using FrameCallback = void(*)(void* userData);
-
-// alignas(64)에 의한 패딩 경고를 억제한다.
-#pragma warning(push)
-#pragma warning(disable: 4324)
 
 // 소유 COM 타입은 내보내지 않고 외부 호출 함수만 DLL 경계로 공개한다.
 class D3D11DuplicateEngine
@@ -66,7 +64,7 @@ public:
 	D3D11_DUPLICATE_ENGINE_API uint64_t GetTargetFps() const;
 
 	// 상태 / 설정 조회
-	bool IsInitialized() const { return ::ReadAcquire(&m_initialized) != FALSE; }
+	bool IsInitialized() const { return m_initialized.load(); }
 	D3D11_DUPLICATE_ENGINE_API CaptureState GetCaptureState() const;
 	bool IsFaulted() const { return GetCaptureState() == CaptureState::Faulted; }
 
@@ -127,7 +125,7 @@ private:
 
 private:
 	// 초기화 시 설정
-	volatile LONG m_initialized = FALSE;
+	std::atomic<bool> m_initialized{ false };
 
 	// lifecycle 호출은 호스트 한 스레드에서 직렬화한다.
 	// StopThread 이후에는 Shutdown/Initialize를 거쳐야 다시 시작할 수 있다.
@@ -147,18 +145,18 @@ private:
 	static constexpr size_t POOL_COUNT = 4;
 
 	// 초기화 시 설정한 목표 FPS.
-	alignas(64) volatile LONG64 m_captureFPS = 0;
+	std::atomic<std::uint64_t> m_captureFPS{ 0 };
 
 	// 상태 / 마지막 오류
-	alignas(64) volatile LONG m_captureState = static_cast<LONG>(CaptureState::Idle);
-	volatile LONG m_lastError = S_OK;
+	std::atomic<CaptureState> m_captureState{ CaptureState::Idle };
+	std::atomic<HRESULT> m_lastError{ S_OK };
 
 	// 캡처 스레드 전용 상태
 	Microsoft::WRL::ComPtr<ID3D11Texture2D> m_capturedTexture;
 	bool m_frameAcquired = false;
 
 	// 캡처 스레드 / 콜백
-	D3D11DuplicateThread* m_duplicateThread = nullptr;
+	std::unique_ptr<D3D11DuplicateThread> m_duplicateThread;
 
 	FrameCallback m_frameCallback = nullptr;
 	void* m_userData = nullptr;
@@ -166,5 +164,3 @@ private:
 	CaptureEventCallback m_eventCallback = nullptr;
 	void* m_eventUserData = nullptr;
 };
-
-#pragma warning(pop)
