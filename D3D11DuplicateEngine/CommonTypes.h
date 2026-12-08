@@ -6,8 +6,6 @@
 #include <dxgi1_2.h>
 #include <stdint.h> // for uint32_t, uint64_t
 #include <cstdint> // for std::uint32_t, std::uint64_t
-#include <wrl/client.h>
-#include <wrl/wrappers/corewrappers.h>
 
 // 실행 중 변경하지 않는다. 설정 변경은 종료 후 재초기화로 적용한다.
 struct CaptureConfig
@@ -53,28 +51,13 @@ using CaptureEventCallback = void(*)(CaptureEventCode code, HRESULT hr, void* us
 // 소비되어 "소비자가 손도 대지 않은 채 버려지는 프레임" 이 정상 경로다.
 // 그때 키가 소비자 쪽에 걸린 채 남아 그 슬롯이 영구히 죽는다.
 //
-// 논리적 소유권은 CaptureFramePoolState의 lease가 관리한다.
+// 논리적 소유권은 CaptureFramePool의 lease가 관리한다.
 // keyed mutex는 서로 다른 device의 GPU 접근을 직렬화한다.
 constexpr UINT64 FRAME_POOL_MUTEX_KEY = 0;
 
 // 잡지 못하면 그 프레임을 버린다. INFINITE 는 쓰지 않는다 —
 // 이 구조를 도입한 이유 자체가 무기한 대기를 없애는 것이었다.
 constexpr DWORD FRAME_POOL_MUTEX_TIMEOUT_MS = 100;
-
-// nullptr 을 빈 값으로 사용하는 NT 공유 HANDLE 의 소유 타입
-// 복사 금지, 소멸할 때 보유한 Handle 을 자동으로 닫는다.
-using SharedTextureHandle = Microsoft::WRL::Wrappers::HandleT<Microsoft::WRL::Wrappers::HandleTraits::HANDLENullTraits>;
-
-struct CapturedFrameSlot
-{
-	SharedTextureHandle sharedHandle;
-
-	Microsoft::WRL::ComPtr<ID3D11Texture2D> texture;
-	Microsoft::WRL::ComPtr<IDXGIKeyedMutex> keyedMutex;
-	Microsoft::WRL::ComPtr<ID3D11Query> copyDoneQuery;
-
-	DXGI_OUTDUPL_FRAME_INFO frameInfo = {};
-};
 
 // 구조체 복사는 사용권 추가가 아니다.
 // 획득한 핸들마다 정확히 한 번 반납하며, 반납 후 texture를 사용하지 않는다.

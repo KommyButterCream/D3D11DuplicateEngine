@@ -1,12 +1,14 @@
 #include "pch.h"
 #include "D3D11DuplicateEngine.h"
 #include "D3D11DuplicateThread.h"
-#include "CaptureFramePoolState.h"
+#include "CaptureFramePool.h"
 
 #include "../../../Module/D3D11Engine/Core/D3D11RenderEngine.h"
 
 #include <wrl/client.h>
 using Microsoft::WRL::ComPtr;
+
+#include <memory> // for std::make_unique
 
 namespace
 {
@@ -42,15 +44,14 @@ namespace
 }
 
 D3D11DuplicateEngine::D3D11DuplicateEngine()
-	: m_poolState(new CaptureFramePoolState())
+	: m_capturePool(std::make_unique<CaptureFramePool>())
 {
-	static_assert(POOL_COUNT == CaptureFramePoolState::SlotCount);
+	static_assert(POOL_COUNT == CaptureFramePool::SlotCount);
 }
 
 D3D11DuplicateEngine::~D3D11DuplicateEngine()
 {
 	Shutdown();
-	delete m_poolState;
 }
 
 bool D3D11DuplicateEngine::Initialize(D3D11RenderEngine& captureEngine, const CaptureConfig& config)
@@ -93,7 +94,7 @@ bool D3D11DuplicateEngine::Initialize(D3D11RenderEngine& captureEngine, const Ca
 		return false;
 	}
 
-	if (!m_poolState->Begin())
+	if (!m_capturePool->Begin())
 	{
 		Shutdown();
 		return false;
@@ -111,9 +112,9 @@ bool D3D11DuplicateEngine::Initialize(D3D11RenderEngine& captureEngine, const Ca
 void D3D11DuplicateEngine::Shutdown()
 {
 	// 신규 획득을 막은 뒤 생산자를 join하고 기존 소비자의 반납을 기다린다.
-	m_poolState->Close();
+	m_capturePool->Close();
 	StopThread();
-	m_poolState->Drain();
+	m_capturePool->Drain();
 
 	// duplication 해제 전에 획득한 프레임을 반환한다.
 	ReleaseFrame();
@@ -192,20 +193,20 @@ HRESULT D3D11DuplicateEngine::InitializeDuplication(uint32_t outputIndex)
 
 bool D3D11DuplicateEngine::CreateFrameResources()
 {
-	DestroyFrameResources();
-
-	if (!m_D3D11Engine || m_duplDesc.ModeDesc.Width == 0 || m_duplDesc.ModeDesc.Height == 0)
+	if (!m_D3D11Engine || !m_D3D11Engine->GetD3DDevice())
 	{
+		RecordError(E_POINTER);
 		return false;
 	}
 
-	m_frameWidth = m_duplDesc.ModeDesc.Width;
-	m_frameHeight = m_duplDesc.ModeDesc.Height;
+	const HRESULT hr = m_capturePool->CreateResources(
+		*m_D3D11Engine->GetD3DDevice(),
+		m_duplDesc.ModeDesc.Width,
+		m_duplDesc.ModeDesc.Height);
 
-	if (!InitializeCaptureFramePool())
+	if (FAILED(hr))
 	{
-		// 생성 도중 실패한 슬롯까지 정리한다.
-		DestroyFrameResources();
+		RecordError(hr);
 		return false;
 	}
 
@@ -214,98 +215,11 @@ bool D3D11DuplicateEngine::CreateFrameResources()
 
 void D3D11DuplicateEngine::DestroyFrameResources()
 {
-	DestroyCaptureFramePool();
+	const HRESULT hr = m_capturePool->DestroyResources();
 
-	m_frameWidth = 0;
-	m_frameHeight = 0;
-}
-
-bool D3D11DuplicateEngine::InitializeCaptureFramePool()
-{
-	for (size_t i = 0; i < POOL_COUNT; i++)
+	if (FAILED(hr))
 	{
-		CapturedFrameSlot& frameSlot = m_framePool[i];
-
-		frameSlot.frameInfo = {};
-		frameSlot.keyedMutex.Reset();
-		frameSlot.texture.Reset();
-		frameSlot.copyDoneQuery.Reset();
-		frameSlot.sharedHandle.Close();
-
-		D3D11_TEXTURE2D_DESC desc = {};
-		desc.Width = m_duplDesc.ModeDesc.Width;
-		desc.Height = m_duplDesc.ModeDesc.Height;
-		desc.MipLevels = 1;
-		desc.ArraySize = 1;
-		desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
-		desc.SampleDesc.Count = 1;
-		desc.Usage = D3D11_USAGE_DEFAULT;
-		desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
-		// 별도 device와 공유하고 GPU 접근을 직렬화한다.
-		desc.MiscFlags =
-			D3D11_RESOURCE_MISC_SHARED_KEYEDMUTEX |
-			D3D11_RESOURCE_MISC_SHARED_NTHANDLE;
-
-		HRESULT hr = m_D3D11Engine->GetD3DDevice()->CreateTexture2D(&desc, nullptr, frameSlot.texture.GetAddressOf());
-		if (FAILED(hr))
-		{
-			RecordError(hr);
-			return false;
-		}
-
-		ComPtr<IDXGIResource1> dxgiResource;
-		hr = frameSlot.texture->QueryInterface(IID_PPV_ARGS(dxgiResource.GetAddressOf()));
-		if (FAILED(hr) || !dxgiResource)
-		{
-			RecordError(hr);
-			return false;
-		}
-
-		hr = dxgiResource->CreateSharedHandle(
-			nullptr,
-			DXGI_SHARED_RESOURCE_READ | DXGI_SHARED_RESOURCE_WRITE,
-			nullptr,
-			frameSlot.sharedHandle.ReleaseAndGetAddressOf());
-
-		if (FAILED(hr) || !frameSlot.sharedHandle.IsValid())
-		{
-			RecordError(hr);
-			return false;
-		}
-
-		hr = frameSlot.texture->QueryInterface(IID_PPV_ARGS(frameSlot.keyedMutex.ReleaseAndGetAddressOf()));
-		if (FAILED(hr) || !frameSlot.keyedMutex)
-		{
-			RecordError(hr);
-			return false;
-		}
-
-		// 생산자가 발행 전에 GPU 복사 완료를 확인한다.
-		{
-			D3D11_QUERY_DESC queryDesc = {};
-			queryDesc.Query = D3D11_QUERY_EVENT;
-			hr = m_D3D11Engine->GetD3DDevice()->CreateQuery(&queryDesc, frameSlot.copyDoneQuery.ReleaseAndGetAddressOf());
-			if (FAILED(hr))
-			{
-				RecordError(hr);
-				return false;
-			}
-		}
-	}
-
-	return true;
-}
-
-void D3D11DuplicateEngine::DestroyCaptureFramePool()
-{
-	for (size_t i = 0; i < POOL_COUNT; i++)
-	{
-		CapturedFrameSlot& frameSlot = m_framePool[i];
-
-		frameSlot.keyedMutex.Reset();
-		frameSlot.texture.Reset();
-		frameSlot.copyDoneQuery.Reset();
-		frameSlot.sharedHandle.Close();
+		RecordError(hr);
 	}
 }
 
@@ -321,7 +235,7 @@ HANDLE D3D11DuplicateEngine::GetFramePoolSharedHandle(uint32_t slot) const
 		return nullptr;
 	}
 
-	return m_framePool[slot].sharedHandle.Get();
+	return m_capturePool->GetSharedHandle(slot);
 }
 
 // 콜백 등록 전에 프레임이 발행되지 않도록 Start 시 스레드를 생성한다.
@@ -354,7 +268,7 @@ bool D3D11DuplicateEngine::StartThread()
 
 void D3D11DuplicateEngine::StopThread()
 {
-	m_poolState->Close();
+	m_capturePool->Close();
 	m_started = true;
 
 	if (!m_duplicateThread)
@@ -551,16 +465,17 @@ D3D11DuplicateEngine::FramePublishResult D3D11DuplicateEngine::CopyCaptureTextur
 		return FramePublishResult::Cancelled;
 	}
 
-	const int slotId = m_poolState->Reserve();
+	const int slotId = m_capturePool->Reserve();
 	if (slotId < 0)
 	{
 		return FramePublishResult::Dropped;
 	}
 
-	CapturedFrameSlot& frameSlot = m_framePool[slotId];
 	ID3D11DeviceContext* context = m_D3D11Engine->GetD3DDeviceContext();
-	if (!context || !frameSlot.texture || !frameSlot.keyedMutex || !frameSlot.copyDoneQuery)
+	if (!context)
 	{
+		// GPU 작업 제출 전이므로 예약을 되돌린다.
+		m_capturePool->CancelReservation(slotId);
 		error = E_POINTER;
 		return FramePublishResult::Failed;
 	}
@@ -572,11 +487,11 @@ D3D11DuplicateEngine::FramePublishResult D3D11DuplicateEngine::CopyCaptureTextur
 	{
 		if (!SleepUnlessStopping(0))
 		{
-			m_poolState->CancelReservation(slotId);
+			m_capturePool->CancelReservation(slotId);
 			return FramePublishResult::Cancelled;
 		}
 
-		const HRESULT hr = frameSlot.keyedMutex->AcquireSync(FRAME_POOL_MUTEX_KEY, 1);
+		const HRESULT hr = m_capturePool->AcquireSlotMutex(slotId, 1);
 		if (hr == S_OK)
 			break;
 
@@ -590,7 +505,7 @@ D3D11DuplicateEngine::FramePublishResult D3D11DuplicateEngine::CopyCaptureTextur
 
 		if (::GetTickCount64() - acquireStarted >= FRAME_POOL_MUTEX_TIMEOUT_MS)
 		{
-			m_poolState->CancelReservation(slotId);
+			m_capturePool->CancelReservation(slotId);
 
 			return FramePublishResult::Dropped;
 		}
@@ -598,11 +513,11 @@ D3D11DuplicateEngine::FramePublishResult D3D11DuplicateEngine::CopyCaptureTextur
 
 	{
 		D3D11ImmediateContextGuard guard(m_D3D11Engine->GetImmediateContextGate());
-		context->CopyResource(frameSlot.texture.Get(), capturedTexture);
-		context->End(frameSlot.copyDoneQuery.Get());
-		// GetData에서는 제출하지 않고 완료 여부만 확인한다.
-		context->Flush();
-		error = frameSlot.keyedMutex->ReleaseSync(FRAME_POOL_MUTEX_KEY);
+
+		const HRESULT submitResult = m_capturePool->SubmitCopy(*context, slotId, *capturedTexture);
+		const HRESULT releaseResult = m_capturePool->ReleaseSlotMutex(slotId);
+
+		error = FAILED(submitResult) ? submitResult : releaseResult;
 	}
 
 	if (FAILED(error))
@@ -611,23 +526,22 @@ D3D11DuplicateEngine::FramePublishResult D3D11DuplicateEngine::CopyCaptureTextur
 	}
 
 	// 제출 후 중단/오류가 난 슬롯은 BUSY로 남긴다. 새 generation에서만 재생성한다.
-	const FrameCopyWaitResult waitResult = WaitForFrameSlotCopy(frameSlot, error);
-	if (waitResult == FrameCopyWaitResult::Cancelled)
+	const HRESULT waitResult = WaitForFrameSlotCopy(slotId);
+	if (waitResult == S_FALSE)
 	{
 		return FramePublishResult::Cancelled;
 	}
-	if (waitResult != FrameCopyWaitResult::Completed)
+
+	if (FAILED(waitResult))
 	{
+		error = waitResult;
 		return FramePublishResult::Failed;
 	}
 
-	frameSlot.frameInfo = frameInfo;
-
-	return m_poolState->Publish(slotId) ? FramePublishResult::Published : FramePublishResult::Cancelled;
+	return m_capturePool->Publish(slotId, frameInfo) ? FramePublishResult::Published : FramePublishResult::Cancelled;
 }
 
-D3D11DuplicateEngine::FrameCopyWaitResult D3D11DuplicateEngine::WaitForFrameSlotCopy(
-	CapturedFrameSlot& frameSlot, HRESULT& error)
+HRESULT D3D11DuplicateEngine::WaitForFrameSlotCopy(int slotId)
 {
 	ID3D11DeviceContext* context = m_D3D11Engine->GetD3DDeviceContext();
 	const ULONGLONG started = ::GetTickCount64();
@@ -636,79 +550,50 @@ D3D11DuplicateEngine::FrameCopyWaitResult D3D11DuplicateEngine::WaitForFrameSlot
 	{
 		if (!SleepUnlessStopping(0))
 		{
-			return FrameCopyWaitResult::Cancelled;
+			return S_FALSE;
 		}
 
 		HRESULT hr;
 		{
 			D3D11ImmediateContextGuard guard(m_D3D11Engine->GetImmediateContextGate());
-			hr = context->GetData(frameSlot.copyDoneQuery.Get(), nullptr, 0, D3D11_ASYNC_GETDATA_DONOTFLUSH);
+
+			hr = m_capturePool->CheckCopyCompleted(*context, slotId);
 		}
 
 		if (hr == S_OK)
 		{
-			return FrameCopyWaitResult::Completed;
+			return S_OK;
 		}
 
+		// GetData의 S_FALSE는 복사 진행 중이므로 계속 기다린다.
 		if (hr != S_FALSE)
 		{
-			error = FAILED(hr) ? hr : E_FAIL;
-			return FrameCopyWaitResult::Failed;
+			return FAILED(hr) ? hr : E_FAIL;
 		}
 
 		if (::GetTickCount64() - started >= kCopyTimeout_ms)
 		{
-			error = HRESULT_FROM_WIN32(ERROR_TIMEOUT);
-			return FrameCopyWaitResult::TimedOut;
+			return HRESULT_FROM_WIN32(ERROR_TIMEOUT);
 		}
 
 		if (!SleepUnlessStopping(1))
 		{
-			return FrameCopyWaitResult::Cancelled;
+			return S_FALSE;
 		}
 	}
 }
 
 CapturedFrameHandle D3D11DuplicateEngine::GetLatestFrameHandle()
 {
-	const CaptureFramePoolState::Lease lease = m_poolState->Acquire();
-	if (lease.leaseId == 0)
-	{
-		return {};
-	}
-
-	// lease가 먼저 잡혀 있으므로 Shutdown은 AddRef 중에도 풀을 파괴할 수 없다.
-	ID3D11Texture2D* texture = m_framePool[lease.slotId].texture.Get();
-	texture->AddRef();
-
-	return { texture, lease.slotId, lease.frameId, lease.generation, lease.leaseId };
+	return m_capturePool->AcquireFrame();
 }
 
 void D3D11DuplicateEngine::ReleaseLatestFrameHandle(CapturedFrameHandle& handle)
 {
-	if (!handle.texture && handle.leaseId == 0)
+	if (!m_capturePool->ReleaseFrame(handle))
 	{
-		return;
-	}
-
-	const CaptureFramePoolState::Lease lease = { handle.slotId, handle.frameId, handle.generation, handle.leaseId };
-	const bool released = m_poolState->Release(lease, [this, &handle](int slotId)
-		{
-			if (handle.texture != m_framePool[slotId].texture.Get())
-			{
-				return false;
-			}
-			handle.texture->Release();
-			return true;
-		});
-
-	if (!released)
-	{
-		// 잘못된 반납은 거부하며 현재 슬롯과 COM 참조를 변경하지 않는다.
 		RecordError(E_INVALIDARG);
 	}
-
-	handle = {};
 }
 
 void D3D11DuplicateEngine::SetCaptureState(CaptureState state)
@@ -736,7 +621,7 @@ void D3D11DuplicateEngine::EnterFaulted(CaptureEventCode code, HRESULT hr)
 {
 	RecordError(hr);
 	ReleaseFrame();
-	m_poolState->Close();
+	m_capturePool->Close();
 
 	SetCaptureState(CaptureState::Faulted);
 	NotifyEvent(code, hr);

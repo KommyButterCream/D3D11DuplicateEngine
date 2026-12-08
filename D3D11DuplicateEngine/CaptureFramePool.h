@@ -7,8 +7,14 @@
 #include <cstdint> // for std::uint64_t
 #include <mutex> // for std::mutex, std::lock_guard, std::unique_lock
 
-// GPU 객체와 분리한 슬롯 소유권 관리. 잠금은 상태 변경 중에만 유지한다.
-class CaptureFramePoolState
+#include <wrl/client.h>
+#include <wrl/wrappers/corewrappers.h>
+
+#include "CommonTypes.h"
+
+// GPU 리소스와 슬롯 사용권을 소유한다.
+// 실행 중에는 상태 변경을 잠그며, 리소스 생성·해제는 닫힌 풀에서 수행한다.
+class CaptureFramePool
 {
 public:
     static constexpr std::size_t SlotCount = 4;
@@ -76,11 +82,21 @@ public:
         m_slots[index].busy = false;
     }
 
-    bool Publish(int index)
+    // 생산자가 GPU 복사 완료를 확인한 슬롯만 발행한다.
+    bool Publish(int index, const DXGI_OUTDUPL_FRAME_INFO& frameInfo = {})
     {
         std::lock_guard lock(m_mutex);
-        if (!m_open || index < 0 || index >= static_cast<int>(SlotCount) || !m_slots[index].busy)
+
+        if (!m_open ||
+            index < 0 ||
+            index >= static_cast<int>(SlotCount) ||
+            !m_slots[index].busy)
+        {
             return false;
+        }
+
+        m_resources[index].frameInfo = frameInfo;
+
         Slot& slot = m_slots[index];
         slot.frameId = ++m_frameId;
         slot.busy = false;
@@ -127,7 +143,47 @@ public:
         return false;
     }
 
+    // 빌려주는 핸들이므로 호출자가 CloseHandle하지 않는다.
+    // 조회와 사용은 호스트가 리소스 생성·해제와 직렬화해야 한다.
+    HANDLE GetSharedHandle(std::size_t index) const
+    {
+        if (index >= SlotCount)
+        {
+            return nullptr;
+        }
+
+        return m_resources[index].sharedHandle.Get();
+    }
+
+    HRESULT CreateResources(ID3D11Device& device, UINT width, UINT height);
+    HRESULT DestroyResources();
+
+    CapturedFrameHandle AcquireFrame();
+    bool ReleaseFrame(CapturedFrameHandle& handle);
+
+    HRESULT CheckCopyCompleted(ID3D11DeviceContext& context, int slotId);
+
+    HRESULT SubmitCopy(ID3D11DeviceContext& context, int slotId, ID3D11Texture2D& source);
+
+    HRESULT AcquireSlotMutex(int slotId, DWORD timeoutMs);
+    HRESULT ReleaseSlotMutex(int slotId);
+
 private:
+    // nullptr 을 빈 값으로 사용하는 NT 공유 HANDLE 의 소유 타입
+    // 복사 금지, 소멸할 때 보유한 Handle 을 자동으로 닫는다.
+    using SharedTextureHandle = Microsoft::WRL::Wrappers::HandleT<Microsoft::WRL::Wrappers::HandleTraits::HANDLENullTraits>;
+    
+    struct CapturedFrameSlot
+    {
+    	SharedTextureHandle sharedHandle;
+    
+    	Microsoft::WRL::ComPtr<ID3D11Texture2D> texture;
+    	Microsoft::WRL::ComPtr<IDXGIKeyedMutex> keyedMutex;
+    	Microsoft::WRL::ComPtr<ID3D11Query> copyDoneQuery;
+    
+    	DXGI_OUTDUPL_FRAME_INFO frameInfo = {};
+    };
+
     struct Slot
     {
         std::uint64_t frameId = 0;
@@ -140,6 +196,10 @@ private:
     std::condition_variable m_drained;
     std::array<Slot, SlotCount> m_slots = {};
     std::array<Lease, MaxLeases> m_leases = {};
+
+    // 텍스처, keyed mutex, 완료 쿼리와 공유 HANDLE을 소유한다.
+    std::array<CapturedFrameSlot, SlotCount> m_resources;
+
     std::size_t m_leaseCount = 0;
     std::uint64_t m_generation = 0;
     std::uint64_t m_frameId = 0;

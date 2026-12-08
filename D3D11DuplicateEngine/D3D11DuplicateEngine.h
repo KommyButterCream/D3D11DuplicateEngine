@@ -7,10 +7,14 @@
 #endif
 
 #include <stdint.h> // for uint32_t, uint64_t
+
+#include <memory> // for std::unique_ptr
+
 #include "CommonTypes.h"
 #include <wrl/client.h>
+#include <wrl/wrappers/corewrappers.h>
 
-class CaptureFramePoolState;
+class CaptureFramePool;
 class D3D11RenderEngine;
 class D3D11DuplicateThread;
 struct IDXGIOutput1;
@@ -85,6 +89,8 @@ public:
 
 	D3D11_DUPLICATE_ENGINE_API ID3D11Device1* GetD3DDevice();
 
+
+
 private:
 	friend class D3D11DuplicateThread;
 
@@ -93,9 +99,6 @@ private:
 
 	bool CreateFrameResources();
 	void DestroyFrameResources();
-
-	bool InitializeCaptureFramePool();
-	void DestroyCaptureFramePool();
 
 	// 캡처 루프: 캡처 스레드 전용.
 	void ProcessCaptureFrame();
@@ -116,8 +119,9 @@ private:
 		ID3D11Texture2D* capturedTexture,
 		const DXGI_OUTDUPL_FRAME_INFO& frameInfo,
 		HRESULT& error);
-	enum class FrameCopyWaitResult { Completed, Cancelled, TimedOut, Failed };
-	FrameCopyWaitResult WaitForFrameSlotCopy(CapturedFrameSlot& frameSlot, HRESULT& error);
+
+	// S_OK: 복사 완료, S_FALSE: 정지 요청, 실패 HRESULT: GPU 오류 또는 시간 초과.
+	HRESULT WaitForFrameSlotCopy(int slotId);
 
 	// 상태 / 이벤트 / 오류 기록
 	void SetCaptureState(CaptureState state);
@@ -136,7 +140,7 @@ private:
 	// lifecycle 호출은 호스트 한 스레드에서 직렬화한다.
 	// StopThread 이후에는 Shutdown/Initialize를 거쳐야 다시 시작할 수 있다.
 	bool m_started = false;
-	CaptureFramePoolState* m_poolState = nullptr;
+	std::unique_ptr<CaptureFramePool> m_capturePool;
 
 	// D3D / DXGI 리소스
 	// 호스트 소유 엔진을 빌려 사용한다. 여기서 삭제하지 않는다.
@@ -149,10 +153,6 @@ private:
 	DXGI_OUTPUT_DESC m_outputDesc = {};
 
 	static constexpr size_t POOL_COUNT = 4;
-	CapturedFrameSlot m_framePool[POOL_COUNT];
-
-	uint32_t m_frameWidth = 0;
-	uint32_t m_frameHeight = 0;
 
 	// 초기화 시 설정한 목표 FPS.
 	alignas(64) volatile LONG64 m_captureFPS = 0;

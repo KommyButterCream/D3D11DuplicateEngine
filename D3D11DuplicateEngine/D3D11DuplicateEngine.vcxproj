@@ -19,6 +19,7 @@
     </ProjectConfiguration>
   </ItemGroup>
   <ItemGroup>
+    <ClCompile Include="CaptureFramePool.cpp" />
     <ClCompile Include="D3D11DuplicateEngine.cpp" />
     <ClCompile Include="D3D11DuplicateThread.cpp" />
     <ClCompile Include="pch.cpp">
@@ -28,7 +29,7 @@
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="CommonTypes.h" />
-    <ClInclude Include="CaptureFramePoolState.h" />
+    <ClInclude Include="CaptureFramePool.h" />
     <ClInclude Include="D3D11DuplicateEngine.h" />
     <ClInclude Include="D3D11DuplicateThread.h" />
     <ClInclude Include="pch.h" />
