@@ -21,6 +21,7 @@
   <ItemGroup>
     <ClCompile Include="CaptureFramePool.cpp" />
     <ClCompile Include="D3D11DuplicateEngine.cpp" />
+    <ClCompile Include="D3D11DuplicateEngine_Impl.cpp" />
     <ClCompile Include="D3D11DuplicateThread.cpp" />
     <ClCompile Include="FrameLease.cpp" />
     <ClCompile Include="pch.cpp">
@@ -32,6 +33,7 @@
     <ClInclude Include="CommonTypes.h" />
     <ClInclude Include="CaptureFramePool.h" />
     <ClInclude Include="D3D11DuplicateEngine.h" />
+    <ClInclude Include="D3D11DuplicateEngine_Impl.h" />
     <ClInclude Include="D3D11DuplicateThread.h" />
     <ClInclude Include="FrameLease.h" />
     <ClInclude Include="pch.h" />

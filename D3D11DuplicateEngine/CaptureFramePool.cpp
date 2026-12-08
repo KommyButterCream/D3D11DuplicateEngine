@@ -337,7 +337,7 @@ CaptureFramePool::Lease CaptureFramePool::Acquire()
     return {};
 }
 
-HANDLE CaptureFramePool::GetSharedHandle(std::size_t index) const
+HANDLE CaptureFramePool::GetSharedHandle(std::size_t index) const noexcept
 {
 	if (index >= SlotCount)
 	{

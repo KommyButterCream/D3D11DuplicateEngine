@@ -1,12 +1,12 @@
 #include "pch.h"
 #include "D3D11DuplicateThread.h"
-#include "D3D11DuplicateEngine.h"
+#include "D3D11DuplicateEngine_Impl.h"
 
 #include <cstdint> // for std::uint32_t, std::uint64_t
 
 #include "../../../Module/Core/Concurrency/WaitableTimer.h"
 
-D3D11DuplicateThread::D3D11DuplicateThread(D3D11DuplicateEngine* duplicateEngine)
+D3D11DuplicateThread::D3D11DuplicateThread(D3D11DuplicateEngine_Impl* duplicateEngine)
 	: Core::Concurrency::ThreadBase(L"D3D11CaptureThread")
 	, m_duplicateEngine(duplicateEngine)
 {

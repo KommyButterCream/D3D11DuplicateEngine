@@ -40,7 +40,7 @@ public:
         std::uint64_t frameId = 0;
         std::uint64_t generation = 0;   // 이전 실행에서 받은 Lease 와 구분하기 위한 generation
         std::uint64_t leaseId = 0;
-        bool operator==(const Lease&) const = default;
+        bool operator==(const Lease&) const noexcept = default;
     };
 
     // 리소스와 사용 회차 관리
@@ -107,7 +107,7 @@ public:
     }
 
     // 공유 리소스 조회
-    HANDLE GetSharedHandle(std::size_t index) const;
+    HANDLE GetSharedHandle(std::size_t index) const noexcept;
 
 private:
     friend class FrameLease;
