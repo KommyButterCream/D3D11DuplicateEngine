@@ -8,6 +8,7 @@
 
 #include <stdint.h> // for uint32_t, uint64_t
 #include "CommonTypes.h"
+#include <wrl/client.h>
 
 class CaptureFramePoolState;
 class D3D11RenderEngine;
@@ -21,67 +22,68 @@ using FrameCallback = void(*)(void* userData);
 #pragma warning(push)
 #pragma warning(disable: 4324)
 
-class D3D11_DUPLICATE_ENGINE_API D3D11DuplicateEngine
+// 소유 COM 타입은 내보내지 않고 외부 호출 함수만 DLL 경계로 공개한다.
+class D3D11DuplicateEngine
 {
 public:
-	D3D11DuplicateEngine();
-	~D3D11DuplicateEngine();
+	D3D11_DUPLICATE_ENGINE_API D3D11DuplicateEngine();
+	D3D11_DUPLICATE_ENGINE_API ~D3D11DuplicateEngine();
 	D3D11DuplicateEngine(const D3D11DuplicateEngine&) = delete;
 	D3D11DuplicateEngine& operator=(const D3D11DuplicateEngine&) = delete;
 
 	// 호스트 소유의 캡처 전용 엔진을 사용하며 Shutdown 완료까지 유지해야 한다.
 	// lifecycle과 콜백 등록은 호스트 스레드에서 직렬화한다.
-	bool Initialize(D3D11RenderEngine& captureEngine, const CaptureConfig& config);
+	D3D11_DUPLICATE_ENGINE_API bool Initialize(D3D11RenderEngine& captureEngine, const CaptureConfig& config);
 	// 콜백에서 호출하지 않는다. 소비 큐를 배출한 뒤 호출하며 남은 lease 반납을 기다린다.
-	void Shutdown();
+	D3D11_DUPLICATE_ENGINE_API void Shutdown();
 
 	// 풀은 항상 NT 공유 텍스처로 생성된다.
 	// 소비자는 OpenSharedResource1과 keyed mutex 키 0을 사용한다.
-	uint32_t GetFramePoolCount() const;
-	HANDLE GetFramePoolSharedHandle(uint32_t slot) const;
+	D3D11_DUPLICATE_ENGINE_API uint32_t GetFramePoolCount() const;
+	D3D11_DUPLICATE_ENGINE_API HANDLE GetFramePoolSharedHandle(uint32_t slot) const;
 
 	// 캡처 스레드 제어
-	bool StartThread();
-	void StopThread();
+	D3D11_DUPLICATE_ENGINE_API bool StartThread();
+	D3D11_DUPLICATE_ENGINE_API void StopThread();
 
 	// GPU 복사가 완료된 프레임을 발행한 뒤 캡처 스레드에서 호출한다.
 	// 알림 자체는 프레임 사용권을 전달하지 않는다. 필요하면 별도로 획득한다.
 	// 콜백은 짧게 처리하고, 예외를 밖으로 전달하지 않는다.
 	// userData는 캡처 스레드 종료까지 유효해야 한다.
-	void SetFrameCaptureCallback(FrameCallback funcCallback, void* userData);
+	D3D11_DUPLICATE_ENGINE_API void SetFrameCaptureCallback(FrameCallback funcCallback, void* userData);
 
 	// 접근/장치 상실 시 Faulted로 전환하고 통지한다. 자동 복구하지 않는다.
-	void SetCaptureEventCallback(CaptureEventCallback funcCallback, void* userData);
+	D3D11_DUPLICATE_ENGINE_API void SetCaptureEventCallback(CaptureEventCallback funcCallback, void* userData);
 
 	// 획득한 핸들은 텍스처의 수명과 해당 슬롯의 사용권을 함께 유지한다.
 	// 여러 소비자는 각각 별도로 핸들을 획득해야 한다.
 	// 소비자는 texture를 직접 Release하지 않고 핸들 전체를 반납한다.
 	// 비동기 소비자는 소스 텍스처 사용이 끝나는 시점까지 핸들을 보관한다.
-	CapturedFrameHandle GetLatestFrameHandle();
+	D3D11_DUPLICATE_ENGINE_API CapturedFrameHandle GetLatestFrameHandle();
 
-	void ReleaseLatestFrameHandle(CapturedFrameHandle& handle);
+	D3D11_DUPLICATE_ENGINE_API void ReleaseLatestFrameHandle(CapturedFrameHandle& handle);
 
 	// 초기화 또는 실행 중 기록된 마지막 오류를 조회한다.
-	HRESULT GetLastCaptureError() const;
+	D3D11_DUPLICATE_ENGINE_API HRESULT GetLastCaptureError() const;
 
 	// 초기화 시 지정한 목표 캡처 FPS.
-	uint64_t GetTargetFps() const;
+	D3D11_DUPLICATE_ENGINE_API uint64_t GetTargetFps() const;
 
 	// 상태 / 설정 조회
 	bool IsInitialized() const { return ::ReadAcquire(&m_initialized) != FALSE; }
-	CaptureState GetCaptureState() const;
+	D3D11_DUPLICATE_ENGINE_API CaptureState GetCaptureState() const;
 	bool IsFaulted() const { return GetCaptureState() == CaptureState::Faulted; }
 
-	bool IsImmediateContextGateEnabled() const;
+	D3D11_DUPLICATE_ENGINE_API bool IsImmediateContextGateEnabled() const;
 
 	// 현재 장치 어댑터의 모니터 수. 초기화 전에는 0을 반환한다.
-	uint32_t GetOutputCount() const;
+	D3D11_DUPLICATE_ENGINE_API uint32_t GetOutputCount() const;
 
 	// 해상도 변경은 Shutdown 후 Initialize로 적용한다.
-	uint32_t GetOutputWidth();
-	uint32_t GetOutputHeight();
+	D3D11_DUPLICATE_ENGINE_API uint32_t GetOutputWidth();
+	D3D11_DUPLICATE_ENGINE_API uint32_t GetOutputHeight();
 
-	ID3D11Device1* GetD3DDevice();
+	D3D11_DUPLICATE_ENGINE_API ID3D11Device1* GetD3DDevice();
 
 private:
 	friend class D3D11DuplicateThread;
@@ -140,8 +142,8 @@ private:
 	// 호스트 소유 엔진을 빌려 사용한다. 여기서 삭제하지 않는다.
 	D3D11RenderEngine* m_D3D11Engine = nullptr;
 
-	IDXGIOutput1* m_dxgiOutput = nullptr;
-	IDXGIOutputDuplication* m_deskDupl = nullptr;
+	Microsoft::WRL::ComPtr<IDXGIOutput1> m_dxgiOutput;
+	Microsoft::WRL::ComPtr<IDXGIOutputDuplication> m_deskDupl;
 
 	DXGI_OUTDUPL_DESC m_duplDesc = {};
 	DXGI_OUTPUT_DESC m_outputDesc = {};
@@ -160,7 +162,7 @@ private:
 	volatile LONG m_lastError = S_OK;
 
 	// 캡처 스레드 전용 상태
-	ID3D11Texture2D* m_capturedTexture = nullptr;
+	Microsoft::WRL::ComPtr<ID3D11Texture2D> m_capturedTexture;
 	bool m_frameAcquired = false;
 
 	// 캡처 스레드 / 콜백

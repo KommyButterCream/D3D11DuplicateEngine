@@ -4,9 +4,9 @@
 #include "CaptureFramePoolState.h"
 
 #include "../../../Module/D3D11Engine/Core/D3D11RenderEngine.h"
-#include "../../../Module/Core/DirectX/DxSafeRelease.h"
 
-using namespace Core::DirectX;
+#include <wrl/client.h>
+using Microsoft::WRL::ComPtr;
 
 namespace
 {
@@ -15,26 +15,29 @@ namespace
 
 	HRESULT GetDeviceAdapter(D3D11RenderEngine* engine, IDXGIAdapter** adapter)
 	{
+		if (!adapter)
+		{
+			return E_POINTER;
+		}
+
 		*adapter = nullptr;
 
 		if (!engine || !engine->GetD3DDevice())
 		{
 			return E_POINTER;
 		}
-		
-		IDXGIDevice* dxgiDevice = nullptr;
-		HRESULT hr = engine->GetD3DDevice()->QueryInterface(__uuidof(IDXGIDevice), reinterpret_cast<void**>(&dxgiDevice));
-		
+
+		ComPtr<IDXGIDevice> dxgiDevice;
+
+		const HRESULT hr = engine->GetD3DDevice()->QueryInterface(IID_PPV_ARGS(dxgiDevice.GetAddressOf()));
+
 		if (FAILED(hr))
 		{
 			return hr;
 		}
 
-		hr = dxgiDevice->GetAdapter(adapter);
-		
-		dxgiDevice->Release();
-		
-		return hr;
+		// 어댑터 참조는 호출자에게 전달하고 임시 DXGI 장치 참조는 자동 반납한다.
+		return dxgiDevice->GetAdapter(adapter);
 	}
 }
 
@@ -117,9 +120,9 @@ void D3D11DuplicateEngine::Shutdown()
 
 	DestroyFrameResources();
 
-	SafeRelease(m_dxgiOutput);
-	SafeRelease(m_deskDupl);
-	SafeRelease(m_capturedTexture);
+	m_capturedTexture.Reset();
+	m_deskDupl.Reset();
+	m_dxgiOutput.Reset();
 
 	m_frameAcquired = false;
 
@@ -141,40 +144,44 @@ HRESULT D3D11DuplicateEngine::InitializeDuplication(uint32_t outputIndex)
 		return E_FAIL;
 	}
 
-	// 장치를 만든 어댑터의 output을 사용한다. 어댑터 0으로 고정하지 않는다.
-	IDXGIAdapter* adapter = nullptr;
-	HRESULT hr = GetDeviceAdapter(m_D3D11Engine, &adapter);
+	// 장치를 만든 어댑터의 output을 사용한다.
+	ComPtr<IDXGIAdapter> adapter;
+
+	HRESULT hr = GetDeviceAdapter(m_D3D11Engine, adapter.GetAddressOf());
+
 	if (FAILED(hr))
 	{
 		return hr;
 	}
 
-	IDXGIOutput* output = nullptr;
-	hr = adapter->EnumOutputs(outputIndex, &output);
-	SafeRelease(adapter);
+	ComPtr<IDXGIOutput> output;
+
+	hr = adapter->EnumOutputs(outputIndex, output.GetAddressOf());
+
 	if (FAILED(hr) || !output)
 	{
 		return FAILED(hr) ? hr : E_FAIL;
 	}
 
 	hr = output->GetDesc(&m_outputDesc);
-	if (FAILED(hr))
-	{
-		SafeRelease(output);
-		return hr;
-	}
 
-	hr = output->QueryInterface(__uuidof(IDXGIOutput1), reinterpret_cast<void**>(&m_dxgiOutput));
-	SafeRelease(output);
 	if (FAILED(hr))
 	{
 		return hr;
 	}
 
-	hr = m_dxgiOutput->DuplicateOutput(m_D3D11Engine->GetD3DDevice(), &m_deskDupl);
+	hr = output->QueryInterface(IID_PPV_ARGS(m_dxgiOutput.ReleaseAndGetAddressOf()));
+
 	if (FAILED(hr))
 	{
-		SafeRelease(m_dxgiOutput);
+		return hr;
+	}
+
+	hr = m_dxgiOutput->DuplicateOutput(m_D3D11Engine->GetD3DDevice(), m_deskDupl.ReleaseAndGetAddressOf());
+
+	if (FAILED(hr))
+	{
+		m_dxgiOutput.Reset();
 		return hr;
 	}
 
@@ -220,14 +227,10 @@ bool D3D11DuplicateEngine::InitializeCaptureFramePool()
 		CapturedFrameSlot& frameSlot = m_framePool[i];
 
 		frameSlot.frameInfo = {};
-		SafeRelease(frameSlot.keyedMutex);
-		SafeRelease(frameSlot.texture);
-		SafeRelease(frameSlot.copyDoneQuery);
-		if (frameSlot.sharedHandle)
-		{
-			::CloseHandle(frameSlot.sharedHandle);
-			frameSlot.sharedHandle = nullptr;
-		}
+		frameSlot.keyedMutex.Reset();
+		frameSlot.texture.Reset();
+		frameSlot.copyDoneQuery.Reset();
+		frameSlot.sharedHandle.Close();
 
 		D3D11_TEXTURE2D_DESC desc = {};
 		desc.Width = m_duplDesc.ModeDesc.Width;
@@ -243,15 +246,15 @@ bool D3D11DuplicateEngine::InitializeCaptureFramePool()
 			D3D11_RESOURCE_MISC_SHARED_KEYEDMUTEX |
 			D3D11_RESOURCE_MISC_SHARED_NTHANDLE;
 
-		HRESULT hr = m_D3D11Engine->GetD3DDevice()->CreateTexture2D(&desc, nullptr, &frameSlot.texture);
+		HRESULT hr = m_D3D11Engine->GetD3DDevice()->CreateTexture2D(&desc, nullptr, frameSlot.texture.GetAddressOf());
 		if (FAILED(hr))
 		{
 			RecordError(hr);
 			return false;
 		}
 
-		IDXGIResource1* dxgiResource = nullptr;
-		hr = frameSlot.texture->QueryInterface(__uuidof(IDXGIResource1), reinterpret_cast<void**>(&dxgiResource));
+		ComPtr<IDXGIResource1> dxgiResource;
+		hr = frameSlot.texture->QueryInterface(IID_PPV_ARGS(dxgiResource.GetAddressOf()));
 		if (FAILED(hr) || !dxgiResource)
 		{
 			RecordError(hr);
@@ -262,17 +265,15 @@ bool D3D11DuplicateEngine::InitializeCaptureFramePool()
 			nullptr,
 			DXGI_SHARED_RESOURCE_READ | DXGI_SHARED_RESOURCE_WRITE,
 			nullptr,
-			&frameSlot.sharedHandle);
+			frameSlot.sharedHandle.ReleaseAndGetAddressOf());
 
-		SafeRelease(dxgiResource);
-
-		if (FAILED(hr) || !frameSlot.sharedHandle)
+		if (FAILED(hr) || !frameSlot.sharedHandle.IsValid())
 		{
 			RecordError(hr);
 			return false;
 		}
 
-		hr = frameSlot.texture->QueryInterface(__uuidof(IDXGIKeyedMutex), reinterpret_cast<void**>(&frameSlot.keyedMutex));
+		hr = frameSlot.texture->QueryInterface(IID_PPV_ARGS(frameSlot.keyedMutex.ReleaseAndGetAddressOf()));
 		if (FAILED(hr) || !frameSlot.keyedMutex)
 		{
 			RecordError(hr);
@@ -283,7 +284,7 @@ bool D3D11DuplicateEngine::InitializeCaptureFramePool()
 		{
 			D3D11_QUERY_DESC queryDesc = {};
 			queryDesc.Query = D3D11_QUERY_EVENT;
-			hr = m_D3D11Engine->GetD3DDevice()->CreateQuery(&queryDesc, &frameSlot.copyDoneQuery);
+			hr = m_D3D11Engine->GetD3DDevice()->CreateQuery(&queryDesc, frameSlot.copyDoneQuery.ReleaseAndGetAddressOf());
 			if (FAILED(hr))
 			{
 				RecordError(hr);
@@ -301,16 +302,10 @@ void D3D11DuplicateEngine::DestroyCaptureFramePool()
 	{
 		CapturedFrameSlot& frameSlot = m_framePool[i];
 
-		SafeRelease(frameSlot.keyedMutex);
-		SafeRelease(frameSlot.texture);
-		SafeRelease(frameSlot.copyDoneQuery);
-
-		// NT 공유 핸들은 생성한 쪽에서 닫는다.
-		if (frameSlot.sharedHandle)
-		{
-			::CloseHandle(frameSlot.sharedHandle);
-			frameSlot.sharedHandle = nullptr;
-		}
+		frameSlot.keyedMutex.Reset();
+		frameSlot.texture.Reset();
+		frameSlot.copyDoneQuery.Reset();
+		frameSlot.sharedHandle.Close();
 	}
 }
 
@@ -326,7 +321,7 @@ HANDLE D3D11DuplicateEngine::GetFramePoolSharedHandle(uint32_t slot) const
 		return nullptr;
 	}
 
-	return m_framePool[slot].sharedHandle;
+	return m_framePool[slot].sharedHandle.Get();
 }
 
 // 콜백 등록 전에 프레임이 발행되지 않도록 Start 시 스레드를 생성한다.
@@ -469,10 +464,10 @@ bool D3D11DuplicateEngine::AcquireFrame(UINT timeout_ms, CaptureFrameResult& out
 	outResult.texture = nullptr;
 	outResult.frameInfo = {};
 
-	IDXGIResource* desktopResource = nullptr;
+	ComPtr<IDXGIResource> desktopResource;
 	DXGI_OUTDUPL_FRAME_INFO frameInfo = {};
 
-	HRESULT hr = m_deskDupl->AcquireNextFrame(timeout_ms, &frameInfo, &desktopResource);
+	HRESULT hr = m_deskDupl->AcquireNextFrame(timeout_ms, &frameInfo, desktopResource.GetAddressOf());
 	if (hr == DXGI_ERROR_WAIT_TIMEOUT)
 	{
 		// 화면 변경이 없는 타임아웃은 오류로 처리하지 않는다.
@@ -500,9 +495,7 @@ bool D3D11DuplicateEngine::AcquireFrame(UINT timeout_ms, CaptureFrameResult& out
 		return false;
 	}
 
-	SafeRelease(m_capturedTexture);
-	hr = desktopResource->QueryInterface(__uuidof(ID3D11Texture2D), reinterpret_cast<void**>(&m_capturedTexture));
-	SafeRelease(desktopResource);
+	hr = desktopResource->QueryInterface(IID_PPV_ARGS(m_capturedTexture.ReleaseAndGetAddressOf()));
 
 	if (FAILED(hr) || !m_capturedTexture)
 	{
@@ -513,7 +506,7 @@ bool D3D11DuplicateEngine::AcquireFrame(UINT timeout_ms, CaptureFrameResult& out
 
 	// LastPresentTime이 0이면 데스크톱 이미지가 갱신되지 않았다.
 	outResult.desktopUpdated = (frameInfo.LastPresentTime.QuadPart != 0);
-	outResult.texture = m_capturedTexture;
+	outResult.texture = m_capturedTexture.Get();
 	outResult.frameInfo = frameInfo;
 
 	return true;
@@ -536,7 +529,7 @@ HRESULT D3D11DuplicateEngine::ReleaseFrame()
 		}
 	}
 
-	SafeRelease(m_capturedTexture);
+	m_capturedTexture.Reset();
 
 	return result;
 }
@@ -605,8 +598,8 @@ D3D11DuplicateEngine::FramePublishResult D3D11DuplicateEngine::CopyCaptureTextur
 
 	{
 		D3D11ImmediateContextGuard guard(m_D3D11Engine->GetImmediateContextGate());
-		context->CopyResource(frameSlot.texture, capturedTexture);
-		context->End(frameSlot.copyDoneQuery);
+		context->CopyResource(frameSlot.texture.Get(), capturedTexture);
+		context->End(frameSlot.copyDoneQuery.Get());
 		// GetData에서는 제출하지 않고 완료 여부만 확인한다.
 		context->Flush();
 		error = frameSlot.keyedMutex->ReleaseSync(FRAME_POOL_MUTEX_KEY);
@@ -649,7 +642,7 @@ D3D11DuplicateEngine::FrameCopyWaitResult D3D11DuplicateEngine::WaitForFrameSlot
 		HRESULT hr;
 		{
 			D3D11ImmediateContextGuard guard(m_D3D11Engine->GetImmediateContextGate());
-			hr = context->GetData(frameSlot.copyDoneQuery, nullptr, 0, D3D11_ASYNC_GETDATA_DONOTFLUSH);
+			hr = context->GetData(frameSlot.copyDoneQuery.Get(), nullptr, 0, D3D11_ASYNC_GETDATA_DONOTFLUSH);
 		}
 
 		if (hr == S_OK)
@@ -685,7 +678,7 @@ CapturedFrameHandle D3D11DuplicateEngine::GetLatestFrameHandle()
 	}
 
 	// lease가 먼저 잡혀 있으므로 Shutdown은 AddRef 중에도 풀을 파괴할 수 없다.
-	ID3D11Texture2D* texture = m_framePool[lease.slotId].texture;
+	ID3D11Texture2D* texture = m_framePool[lease.slotId].texture.Get();
 	texture->AddRef();
 
 	return { texture, lease.slotId, lease.frameId, lease.generation, lease.leaseId };
@@ -701,7 +694,7 @@ void D3D11DuplicateEngine::ReleaseLatestFrameHandle(CapturedFrameHandle& handle)
 	const CaptureFramePoolState::Lease lease = { handle.slotId, handle.frameId, handle.generation, handle.leaseId };
 	const bool released = m_poolState->Release(lease, [this, &handle](int slotId)
 		{
-			if (handle.texture != m_framePool[slotId].texture)
+			if (handle.texture != m_framePool[slotId].texture.Get())
 			{
 				return false;
 			}
@@ -783,22 +776,28 @@ bool D3D11DuplicateEngine::IsImmediateContextGateEnabled() const
 
 uint32_t D3D11DuplicateEngine::GetOutputCount() const
 {
-	IDXGIAdapter* adapter = nullptr;
-	if (FAILED(GetDeviceAdapter(m_D3D11Engine, &adapter)))
+	ComPtr<IDXGIAdapter> adapter;
+
+	if (FAILED(GetDeviceAdapter(m_D3D11Engine, adapter.GetAddressOf())))
 	{
 		return 0;
 	}
 
 	uint32_t count = 0;
-	IDXGIOutput* output = nullptr;
-	while (adapter->EnumOutputs(count, &output) == S_OK)
-	{
-		++count;
-		SafeRelease(output);
-	}
 
-	SafeRelease(output);
-	SafeRelease(adapter);
+	for (;;)
+	{
+		ComPtr<IDXGIOutput> output;
+
+		const HRESULT hr = adapter->EnumOutputs(count, output.GetAddressOf());
+
+		if (hr != S_OK)
+		{
+			break;
+		}
+
+		++count;
+	}
 
 	return count;
 }

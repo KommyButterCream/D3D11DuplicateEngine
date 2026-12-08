@@ -6,6 +6,8 @@
 #include <dxgi1_2.h>
 #include <stdint.h> // for uint32_t, uint64_t
 #include <cstdint> // for std::uint32_t, std::uint64_t
+#include <wrl/client.h>
+#include <wrl/wrappers/corewrappers.h>
 
 // 실행 중 변경하지 않는다. 설정 변경은 종료 후 재초기화로 적용한다.
 struct CaptureConfig
@@ -58,19 +60,19 @@ constexpr UINT64 FRAME_POOL_MUTEX_KEY = 0;
 // 잡지 못하면 그 프레임을 버린다. INFINITE 는 쓰지 않는다 —
 // 이 구조를 도입한 이유 자체가 무기한 대기를 없애는 것이었다.
 constexpr DWORD FRAME_POOL_MUTEX_TIMEOUT_MS = 100;
+
+// nullptr 을 빈 값으로 사용하는 NT 공유 HANDLE 의 소유 타입
+// 복사 금지, 소멸할 때 보유한 Handle 을 자동으로 닫는다.
+using SharedTextureHandle = Microsoft::WRL::Wrappers::HandleT<Microsoft::WRL::Wrappers::HandleTraits::HANDLENullTraits>;
+
 struct CapturedFrameSlot
 {
-	ID3D11Texture2D* texture = nullptr;
-	
-	// 초기화된 슬롯은 NT 공유 핸들과 keyed mutex를 보유한다.
-	//
-	// sharedHandle 은 소비자가 OpenSharedResource1 로 열어 갈 핸들이고,
-	// keyedMutex 는 이 텍스처를 건드리는 모든 디바이스가 공유하는 동기화
-	// 객체다. 우리 쪽 CopyResource 도 반드시 이걸 잡고 해야 한다 —
-	// 한쪽만 지키면 지키지 않는 것과 같다.
-	HANDLE sharedHandle = nullptr;
-	IDXGIKeyedMutex* keyedMutex = nullptr;
-	ID3D11Query* copyDoneQuery = nullptr;
+	SharedTextureHandle sharedHandle;
+
+	Microsoft::WRL::ComPtr<ID3D11Texture2D> texture;
+	Microsoft::WRL::ComPtr<IDXGIKeyedMutex> keyedMutex;
+	Microsoft::WRL::ComPtr<ID3D11Query> copyDoneQuery;
+
 	DXGI_OUTDUPL_FRAME_INFO frameInfo = {};
 };
 
