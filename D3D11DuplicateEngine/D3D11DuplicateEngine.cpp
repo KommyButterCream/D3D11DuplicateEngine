@@ -154,27 +154,6 @@ void D3D11DuplicateEngine::Shutdown()
 	m_duplDesc = {};
 	m_outputDesc = {};
 
-	if (m_mouseInfo.shapeBuffer)
-	{
-		delete[] m_mouseInfo.shapeBuffer;
-		m_mouseInfo.shapeBuffer = nullptr;
-	}
-
-	if (m_metaDataBuffer)
-	{
-		delete[] m_metaDataBuffer;
-		m_metaDataBuffer = nullptr;
-	}
-	m_metaDataSize = 0;
-
-	m_mouseInfo.bufferSize = 0;
-	m_mouseInfo.visible = false;
-	m_mouseInfo.whoUpdatedPositionLast = 0;
-
-	::ZeroMemory(&m_mouseInfo.shapeInfo, sizeof(m_mouseInfo.shapeInfo));
-	::ZeroMemory(&m_mouseInfo.position, sizeof(m_mouseInfo.position));
-	::ZeroMemory(&m_mouseInfo.lastTimeStamp, sizeof(m_mouseInfo.lastTimeStamp));
-
 	if (m_ownsD3D11Engine && m_D3D11Engine)
 	{
 		delete m_D3D11Engine;
@@ -258,7 +237,6 @@ bool D3D11DuplicateEngine::InitializeCaptureFramePool()
 
 		::InterlockedExchange64(&frameSlot.frameId, 0);
 		frameSlot.frameInfo = {};
-		frameSlot.mouseInfo = {};
 		::InterlockedExchange(&frameSlot.status, FrameStatus::EMPTY);
 		::InterlockedExchange(&frameSlot.referenceCount, 0);
 		SafeRelease(frameSlot.keyedMutex);
@@ -458,7 +436,7 @@ void D3D11DuplicateEngine::ProcessCaptureFrame()
 		return;
 	}
 
-	CopyCaptureTextureToPool(captureFrame.texture, captureFrame.frameInfo, captureFrame.mouseInfo);
+	CopyCaptureTextureToPool(captureFrame.texture, captureFrame.frameInfo);
 
 	::InterlockedIncrement64(&m_capturedFrameCount);
 
@@ -478,10 +456,6 @@ bool D3D11DuplicateEngine::AcquireFrame(UINT timeout_ms, CaptureFrameResult& out
 
 	outResult.texture = nullptr;
 	outResult.frameInfo = {};
-	outResult.metaData = nullptr;
-	outResult.dirtyCount = 0;
-	outResult.moveCount = 0;
-	outResult.mouseInfo = m_mouseInfo;
 
 	IDXGIResource* desktopResource = nullptr;
 	DXGI_OUTDUPL_FRAME_INFO frameInfo = {};
@@ -513,24 +487,6 @@ bool D3D11DuplicateEngine::AcquireFrame(UINT timeout_ms, CaptureFrameResult& out
 		return false;
 	}
 
-	if (m_useMouseInfo)
-	{
-		if (!UpdateMouseInfo(frameInfo))
-		{
-			ReleaseFrame();
-			return false;
-		}
-	}
-
-	if (m_useMoveDiryInfo)
-	{
-		if (!UpdateDirtyMoveInfo(frameInfo, outResult))
-		{
-			ReleaseFrame();
-			return false;
-		}
-	}
-
 	// LastPresentTime이 0이면 데스크톱 이미지가 갱신되지 않았다.
 	outResult.desktopUpdated = (frameInfo.LastPresentTime.QuadPart != 0);
 
@@ -541,18 +497,12 @@ bool D3D11DuplicateEngine::AcquireFrame(UINT timeout_ms, CaptureFrameResult& out
 
 		outResult.texture = m_capturedTexture;
 		outResult.frameInfo = frameInfo;
-		if (m_useMouseInfo)
-			outResult.mouseInfo = m_mouseInfo;
 
 		return true;
 	}
 
 	outResult.texture = m_capturedTexture;
 	outResult.frameInfo = frameInfo;
-	if (m_useMouseInfo)
-	{
-		outResult.mouseInfo = m_mouseInfo;
-	}
 
 	return true;
 }
@@ -574,135 +524,7 @@ void D3D11DuplicateEngine::ReleaseFrame()
 	SafeRelease(m_capturedTexture);
 }
 
-// 커서 정보는 변경분만 전달되므로 이전 상태에 누적한다.
-bool D3D11DuplicateEngine::UpdateMouseInfo(DXGI_OUTDUPL_FRAME_INFO& frameInfo)
-{
-	if (!m_useMouseInfo)
-		return true;
-
-	if (frameInfo.LastMouseUpdateTime.QuadPart == 0)
-		return true;
-
-	bool UpdatePosition = true;
-
-	// 다른 모니터가 갱신한 커서의 표시 상태를 덮어쓰지 않는다.
-	if (!frameInfo.PointerPosition.Visible && (m_mouseInfo.whoUpdatedPositionLast != m_outputIndex))
-	{
-		UpdatePosition = false;
-	}
-
-	// 여러 모니터에서 보이는 커서는 최신 위치 보고를 우선한다.
-	if (frameInfo.PointerPosition.Visible && m_mouseInfo.visible && (m_mouseInfo.whoUpdatedPositionLast != m_outputIndex) && (m_mouseInfo.lastTimeStamp.QuadPart > frameInfo.LastMouseUpdateTime.QuadPart))
-	{
-		UpdatePosition = false;
-	}
-
-	if (UpdatePosition)
-	{
-		m_mouseInfo.position.x = frameInfo.PointerPosition.Position.x + m_outputDesc.DesktopCoordinates.left;
-		m_mouseInfo.position.y = frameInfo.PointerPosition.Position.y + m_outputDesc.DesktopCoordinates.top;
-		m_mouseInfo.whoUpdatedPositionLast = m_outputIndex;
-		m_mouseInfo.lastTimeStamp = frameInfo.LastMouseUpdateTime;
-		m_mouseInfo.visible = frameInfo.PointerPosition.Visible != 0;
-	}
-
-	if (frameInfo.PointerShapeBufferSize == 0)
-	{
-		return true;
-	}
-
-	if (frameInfo.PointerShapeBufferSize > m_mouseInfo.bufferSize)
-	{
-		if (m_mouseInfo.shapeBuffer)
-		{
-			delete[] m_mouseInfo.shapeBuffer;
-			m_mouseInfo.shapeBuffer = nullptr;
-		}
-		m_mouseInfo.shapeBuffer = new BYTE[frameInfo.PointerShapeBufferSize];
-		if (!m_mouseInfo.shapeBuffer)
-		{
-			m_mouseInfo.bufferSize = 0;
-			return false;
-		}
-
-		m_mouseInfo.bufferSize = frameInfo.PointerShapeBufferSize;
-	}
-
-	UINT BufferSizeRequired;
-	HRESULT hr = m_deskDupl->GetFramePointerShape(frameInfo.PointerShapeBufferSize, reinterpret_cast<VOID*>(m_mouseInfo.shapeBuffer), &BufferSizeRequired, &(m_mouseInfo.shapeInfo));
-	if (FAILED(hr))
-	{
-		delete[] m_mouseInfo.shapeBuffer;
-		m_mouseInfo.shapeBuffer = nullptr;
-		m_mouseInfo.bufferSize = 0;
-		return false;
-	}
-
-	return true;
-}
-
-bool D3D11DuplicateEngine::UpdateDirtyMoveInfo(DXGI_OUTDUPL_FRAME_INFO& frameInfo, CaptureFrameResult& outResult)
-{
-	if (!m_useMoveDiryInfo)
-		return true;
-
-	HRESULT hr = S_OK;
-
-	outResult.metaData = nullptr;
-	outResult.dirtyCount = 0;
-	outResult.moveCount = 0;
-
-	if (frameInfo.TotalMetadataBufferSize)
-	{
-		if (frameInfo.TotalMetadataBufferSize > m_metaDataSize)
-		{
-			if (m_metaDataBuffer)
-			{
-				delete[] m_metaDataBuffer;
-				m_metaDataBuffer = nullptr;
-			}
-			m_metaDataBuffer = new BYTE[frameInfo.TotalMetadataBufferSize];
-			if (!m_metaDataBuffer)
-			{
-				m_metaDataSize = 0;
-				outResult.moveCount = 0;
-				outResult.dirtyCount = 0;
-				return false;
-			}
-			m_metaDataSize = frameInfo.TotalMetadataBufferSize;
-		}
-
-		UINT BufSize = frameInfo.TotalMetadataBufferSize;
-
-		// 메타데이터 버퍼는 move 목록 뒤에 dirty 목록을 배치한다.
-		hr = m_deskDupl->GetFrameMoveRects(BufSize, reinterpret_cast<DXGI_OUTDUPL_MOVE_RECT*>(m_metaDataBuffer), &BufSize);
-		if (FAILED(hr))
-		{
-			outResult.moveCount = 0;
-			outResult.dirtyCount = 0;
-			return false;
-		}
-		outResult.moveCount = BufSize / sizeof(DXGI_OUTDUPL_MOVE_RECT);
-
-		BYTE* DirtyRects = m_metaDataBuffer + BufSize;
-		BufSize = frameInfo.TotalMetadataBufferSize - BufSize;
-
-		hr = m_deskDupl->GetFrameDirtyRects(BufSize, reinterpret_cast<RECT*>(DirtyRects), &BufSize);
-		if (FAILED(hr))
-		{
-			outResult.moveCount = 0;
-			outResult.dirtyCount = 0;
-			return false;
-		}
-		outResult.dirtyCount = BufSize / sizeof(RECT);
-
-		outResult.metaData = m_metaDataBuffer;
-	}
-
-	return true;
-}
-
-void D3D11DuplicateEngine::CopyCaptureTextureToPool(ID3D11Texture2D* capturedTexture, const DXGI_OUTDUPL_FRAME_INFO& frameInfo, const PTR_INFO& mouseInfo)
+void D3D11DuplicateEngine::CopyCaptureTextureToPool(ID3D11Texture2D* capturedTexture, const DXGI_OUTDUPL_FRAME_INFO& frameInfo)
 {
 	if (!capturedTexture)
 		return;
@@ -776,7 +598,6 @@ void D3D11DuplicateEngine::CopyCaptureTextureToPool(ID3D11Texture2D* capturedTex
 
 		// 슬롯을 frameId → READY 순으로 완성한 뒤 최신 슬롯과 프레임 ID를 발행한다.
 		frameSlot.frameInfo = frameInfo;
-		frameSlot.mouseInfo = mouseInfo;
 
 		::InterlockedExchange64(&frameSlot.frameId, nextFrameId);
 		::InterlockedExchange(&frameSlot.status, FrameStatus::READY);

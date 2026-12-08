@@ -115,12 +115,8 @@ private:
 	bool AcquireFrame(UINT timeout_ms, CaptureFrameResult& outResult);
 	void ReleaseFrame();
 
-	// 커서 변경분을 누적한다.
-	bool UpdateMouseInfo(DXGI_OUTDUPL_FRAME_INFO& frameInfo);
-	bool UpdateDirtyMoveInfo(DXGI_OUTDUPL_FRAME_INFO& frameInfo, CaptureFrameResult& outResult);
-
 	// 사용 가능한 슬롯이 없으면 프레임을 버린다.
-	void CopyCaptureTextureToPool(ID3D11Texture2D* capturedTexture, const DXGI_OUTDUPL_FRAME_INFO& frameInfo, const PTR_INFO& mouseInfo);
+	void CopyCaptureTextureToPool(ID3D11Texture2D* capturedTexture, const DXGI_OUTDUPL_FRAME_INFO& frameInfo);
 	bool WaitForFrameSlotCopy(CapturedFrameSlot& frameSlot);
 
 	LONG64 GetLatestFrameID();
@@ -145,10 +141,6 @@ private:
 private:
 	// 초기화 시 설정
 	bool m_initialized = false;
-
-	// 커서 및 dirty/move 메타데이터 수집은 현재 설정 API를 제공하지 않는다.
-	bool m_useMouseInfo = false;
-	bool m_useMoveDiryInfo = false;
 
 	bool m_ownsD3D11Engine = false;
 
@@ -210,11 +202,6 @@ private:
 	// 캡처 스레드 전용 상태
 	ID3D11Texture2D* m_capturedTexture = nullptr;
 	bool m_frameAcquired = false;
-
-	BYTE* m_metaDataBuffer = nullptr;
-	UINT m_metaDataSize = 0;
-
-	PTR_INFO m_mouseInfo = {};
 
 	uint32_t m_reconnectAttempt = 0;
 	uint32_t m_reconnectDelay_ms = 0;

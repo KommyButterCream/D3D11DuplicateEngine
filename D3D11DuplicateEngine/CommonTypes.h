@@ -6,27 +6,11 @@
 #include <dxgi1_2.h>
 #include <stdint.h>
 
-// 마우스 정보 (MS 예제 참고)
-struct PTR_INFO
-{
-	BYTE* shapeBuffer = nullptr;
-	DXGI_OUTDUPL_POINTER_SHAPE_INFO shapeInfo = {};
-	POINT position = {};
-	bool visible = false;
-	UINT bufferSize = 0;
-	UINT whoUpdatedPositionLast = 0;
-	LARGE_INTEGER lastTimeStamp = {};
-};
-
 // 캡처된 프레임의 결과물
 struct CaptureFrameResult
 {
 	ID3D11Texture2D* texture = nullptr;      // 캡처된 텍스처
-	DXGI_OUTDUPL_FRAME_INFO frameInfo = {};   // 프레임 메타데이터 (Dirty Rects 등)
-	BYTE* metaData = nullptr;
-	UINT dirtyCount = 0;
-	UINT moveCount = 0;
-	PTR_INFO mouseInfo = {};   // 마우스 위치 및 모양
+	DXGI_OUTDUPL_FRAME_INFO frameInfo = {};   // 프레임 갱신 시각 등 DXGI 정보
 
 	// 데스크톱 이미지가 실제로 갱신되었는가(frameInfo.LastPresentTime != 0).
 	// false 면 마우스만 움직인 것이고 화면 내용은 직전 프레임과 같다.
@@ -111,7 +95,6 @@ struct CapturedFrameSlot
 	IDXGIKeyedMutex* keyedMutex = nullptr;
 	ID3D11Query* copyDoneQuery = nullptr;
 	DXGI_OUTDUPL_FRAME_INFO frameInfo = {};
-	PTR_INFO mouseInfo = {};
 
 	volatile LONG referenceCount = 0;
 	volatile LONG status = FrameStatus::EMPTY;
