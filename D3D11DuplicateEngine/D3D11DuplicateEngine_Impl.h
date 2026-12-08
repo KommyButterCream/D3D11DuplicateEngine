@@ -59,7 +59,6 @@ private:
 	struct CaptureFrameResult
 	{
 		ID3D11Texture2D* texture = nullptr;
-		DXGI_OUTDUPL_FRAME_INFO frameInfo = {};
 		bool desktopUpdated = false;
 	};
 
@@ -77,8 +76,7 @@ private:
 
 	// GPU 복사가 완료된 슬롯만 발행한다. S_OK: 발행, S_FALSE: 미발행, 실패 HRESULT: 오류.
 	HRESULT CopyCaptureTextureToPool(
-		ID3D11Texture2D* capturedTexture,
-		const DXGI_OUTDUPL_FRAME_INFO& frameInfo);
+		ID3D11Texture2D* capturedTexture);
 
 	// S_OK: 복사 완료, S_FALSE: 정지 요청, 실패 HRESULT: GPU 오류 또는 시간 초과.
 	HRESULT WaitForFrameSlotCopy(std::int32_t slotId);
@@ -90,8 +88,8 @@ private:
 
 	void EnterFaulted(CaptureEventCode code, HRESULT hr);
 
-	// 정지 요청으로 대기가 중단되면 false. 캡처 스레드 전용.
-	bool SleepUnlessStopping(std::uint32_t milliseconds) const noexcept;
+	// S_OK: 대기 완료, S_FALSE: 정지 요청, 실패 HRESULT: 대기 오류. 캡처 스레드 전용.
+	HRESULT SleepUnlessStopping(std::uint32_t milliseconds) const noexcept;
 
 private:
 	// 초기화 시 설정

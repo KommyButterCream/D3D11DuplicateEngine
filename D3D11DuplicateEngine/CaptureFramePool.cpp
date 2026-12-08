@@ -101,7 +101,6 @@ HRESULT CaptureFramePool::DestroyResources()
 		frameSlot.keyedMutex.Reset();
 		frameSlot.texture.Reset();
 		frameSlot.sharedHandle.Close();
-		frameSlot.frameInfo = {};
 	}
 
 	return S_OK;
@@ -265,7 +264,7 @@ HRESULT CaptureFramePool::CheckCopyCompleted(ID3D11DeviceContext& context, std::
 	return context.GetData(query, nullptr, 0, D3D11_ASYNC_GETDATA_DONOTFLUSH);
 }
 
-bool CaptureFramePool::Publish(std::int32_t index, const DXGI_OUTDUPL_FRAME_INFO& frameInfo)
+bool CaptureFramePool::Publish(std::int32_t index)
 {
     // 복사가 끝난 슬롯을 최신 프레임으로 공개
     std::lock_guard<std::mutex> lock(m_mutex);
@@ -279,7 +278,6 @@ bool CaptureFramePool::Publish(std::int32_t index, const DXGI_OUTDUPL_FRAME_INFO
     }
 
     // 새 프레임 정보 업데이트
-    m_resources[index].frameInfo = frameInfo;
 
     // 슬롯 상태 업데이트
     Slot& slot = m_slots[index];

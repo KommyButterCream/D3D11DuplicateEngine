@@ -440,20 +440,21 @@ void D3D11DuplicateEngine_Impl::ProcessCaptureFrame()
 	}
 
 	// 캡쳐 프레임을 슬롯을 하나 할당받아 풀에 저장한다.
-	const HRESULT publishResult = CopyCaptureTextureToPool(captureFrame.texture, captureFrame.frameInfo);
+	const HRESULT publishResult = CopyCaptureTextureToPool(captureFrame.texture);
 
 	// 반납 실패 시에도 COM 참조를 정리하고 콜백 대신 오류를 통지한다.
 	const HRESULT releaseResult = ReleaseFrame();
 
-	if (FAILED(releaseResult))
-	{
-		EnterFaulted(CaptureEventCode::Faulted, releaseResult);
-		return;
-	}
-
+	// 복사와 반납이 모두 실패하면 먼저 발생한 복사 오류를 보존한다.
 	if (FAILED(publishResult))
 	{
 		EnterFaulted(CaptureEventCode::Faulted, publishResult);
+		return;
+	}
+
+	if (FAILED(releaseResult))
+	{
+		EnterFaulted(CaptureEventCode::Faulted, releaseResult);
 		return;
 	}
 
@@ -470,8 +471,7 @@ bool D3D11DuplicateEngine_Impl::AcquireFrame(UINT timeout_ms, CaptureFrameResult
 		return false;
 	}
 
-	outResult.texture = nullptr;
-	outResult.frameInfo = {};
+	outResult = {};
 
 	ComPtr<IDXGIResource> desktopResource;
 	DXGI_OUTDUPL_FRAME_INFO frameInfo = {};
@@ -516,7 +516,6 @@ bool D3D11DuplicateEngine_Impl::AcquireFrame(UINT timeout_ms, CaptureFrameResult
 	// LastPresentTime이 0이면 데스크톱 이미지가 갱신되지 않았다.
 	outResult.desktopUpdated = (frameInfo.LastPresentTime.QuadPart != 0);
 	outResult.texture = m_capturedTexture.Get();
-	outResult.frameInfo = frameInfo;
 
 	return true;
 }
@@ -543,16 +542,17 @@ HRESULT D3D11DuplicateEngine_Impl::ReleaseFrame()
 	return result;
 }
 
-HRESULT D3D11DuplicateEngine_Impl::CopyCaptureTextureToPool(ID3D11Texture2D* capturedTexture, const DXGI_OUTDUPL_FRAME_INFO& frameInfo)
+HRESULT D3D11DuplicateEngine_Impl::CopyCaptureTextureToPool(ID3D11Texture2D* capturedTexture)
 {
 	if (!capturedTexture || !m_D3D11Engine)
 	{
 		return E_POINTER;
 	}
 
-	if (!SleepUnlessStopping(0))
+	const HRESULT initialStopResult = SleepUnlessStopping(0);
+	if (initialStopResult != S_OK)
 	{
-		return S_FALSE;
+		return initialStopResult;
 	}
 
 	// 풀에서 사용 가능한 슬롯을 하나 예약한다.
@@ -575,10 +575,11 @@ HRESULT D3D11DuplicateEngine_Impl::CopyCaptureTextureToPool(ID3D11Texture2D* cap
 	const ULONGLONG acquireStarted = ::GetTickCount64();
 	for (;;)
 	{
-		if (!SleepUnlessStopping(0))
+		const HRESULT stopResult = SleepUnlessStopping(0);
+		if (stopResult != S_OK)
 		{
 			m_capturePool->CancelReservation(slotId);
-			return S_FALSE;
+			return stopResult;
 		}
 
 		// 예약 후 해당 슬롯의 Keyed mutex 획득 시도
@@ -637,7 +638,7 @@ HRESULT D3D11DuplicateEngine_Impl::CopyCaptureTextureToPool(ID3D11Texture2D* cap
 	}
 
 	// 복사 완료가 확인되면 해당 슬롯에 새 프레임 정보, 다음 프레임 번호, 상태 등을 업데이트
-	return m_capturePool->Publish(slotId, frameInfo) ? S_OK : S_FALSE;
+	return m_capturePool->Publish(slotId) ? S_OK : S_FALSE;
 }
 
 HRESULT D3D11DuplicateEngine_Impl::WaitForFrameSlotCopy(std::int32_t slotId)
@@ -650,9 +651,10 @@ HRESULT D3D11DuplicateEngine_Impl::WaitForFrameSlotCopy(std::int32_t slotId)
 	// kCopyTimeout_ms 시간 동안 텍스처 복사 완료를 반복하여 확인
 	for (;;)
 	{
-		if (!SleepUnlessStopping(0))
+		const HRESULT stopResult = SleepUnlessStopping(0);
+		if (stopResult != S_OK)
 		{
-			return S_FALSE;
+			return stopResult;
 		}
 
 		HRESULT hr;
@@ -681,9 +683,10 @@ HRESULT D3D11DuplicateEngine_Impl::WaitForFrameSlotCopy(std::int32_t slotId)
 			return HRESULT_FROM_WIN32(ERROR_TIMEOUT);
 		}
 
-		if (!SleepUnlessStopping(1))
+		const HRESULT waitResult = SleepUnlessStopping(1);
+		if (waitResult != S_OK)
 		{
-			return S_FALSE;
+			return waitResult;
 		}
 	}
 }
@@ -711,22 +714,36 @@ void D3D11DuplicateEngine_Impl::RecordError(HRESULT hr) noexcept
 
 void D3D11DuplicateEngine_Impl::EnterFaulted(CaptureEventCode code, HRESULT hr)
 {
-	RecordError(hr);
 	ReleaseFrame();
 	m_capturePool->Close();
+	// 정리 중 발생한 오류보다 Faulted 전환을 일으킨 최초 오류를 보존한다.
+	RecordError(hr);
 
 	SetCaptureState(CaptureState::Faulted);
 	NotifyEvent(code, hr);
 }
 
-bool D3D11DuplicateEngine_Impl::SleepUnlessStopping(std::uint32_t milliseconds) const noexcept
+HRESULT D3D11DuplicateEngine_Impl::SleepUnlessStopping(std::uint32_t milliseconds) const noexcept
 {
 	HANDLE stopEvent = m_duplicateThread ? m_duplicateThread->GetStopEvent() : nullptr;
 	if (!stopEvent)
 	{
-		::Sleep(milliseconds);
-		return true;
+		return E_HANDLE;
 	}
 
-	return ::WaitForSingleObject(stopEvent, milliseconds) == WAIT_TIMEOUT;
+	const DWORD result = ::WaitForSingleObject(stopEvent, milliseconds);
+	if (result == WAIT_TIMEOUT)
+	{
+		return S_OK;
+	}
+	if (result == WAIT_OBJECT_0)
+	{
+		return S_FALSE;
+	}
+	if (result == WAIT_FAILED)
+	{
+		const DWORD error = ::GetLastError();
+		return error != ERROR_SUCCESS ? HRESULT_FROM_WIN32(error) : E_FAIL;
+	}
+	return E_UNEXPECTED;
 }

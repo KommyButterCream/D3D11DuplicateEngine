@@ -57,7 +57,7 @@ public:
     HRESULT SubmitCopy(ID3D11DeviceContext& context, std::int32_t slotId, ID3D11Texture2D& source);
     HRESULT ReleaseSlotMutex(std::int32_t slotId);
     HRESULT CheckCopyCompleted(ID3D11DeviceContext& context, std::int32_t slotId);
-    bool Publish(std::int32_t index, const DXGI_OUTDUPL_FRAME_INFO& frameInfo = {});
+    bool Publish(std::int32_t index);
 
     // 소비자 사용권 획득과 내부 사용권 기록 처리
     [[nodiscard]] FrameLease AcquireLease();
@@ -125,8 +125,6 @@ private:
         Microsoft::WRL::ComPtr<ID3D11Texture2D> texture;    // 캡처 화면이 복사될 텍스처
         Microsoft::WRL::ComPtr<IDXGIKeyedMutex> keyedMutex; // 서로 다른 device의 해당 리소스 접근 동기화
         Microsoft::WRL::ComPtr<ID3D11Query> copyDoneQuery;  // 생산자가 제출한 GPU 복사 완료를 확인
-
-        DXGI_OUTDUPL_FRAME_INFO frameInfo = {};             // 해당 프레임의 DXGI 정보
     };
 
     struct Slot
