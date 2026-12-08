@@ -603,17 +603,9 @@ HRESULT D3D11DuplicateEngine::WaitForFrameSlotCopy(int slotId)
 	}
 }
 
-CapturedFrameHandle D3D11DuplicateEngine::GetLatestFrameHandle()
+FrameLease D3D11DuplicateEngine::AcquireLatestFrame()
 {
-	return m_capturePool->AcquireFrame();
-}
-
-void D3D11DuplicateEngine::ReleaseLatestFrameHandle(CapturedFrameHandle& handle)
-{
-	if (!m_capturePool->ReleaseFrame(handle))
-	{
-		RecordError(E_INVALIDARG);
-	}
+	return m_capturePool->AcquireLease();
 }
 
 void D3D11DuplicateEngine::SetCaptureState(CaptureState state)

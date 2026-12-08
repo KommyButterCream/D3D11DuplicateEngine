@@ -265,6 +265,18 @@ HRESULT CaptureFramePool::DestroyResources()
 	return S_OK;
 }
 
+FrameLease CaptureFramePool::AcquireLease()
+{
+	CapturedFrameHandle handle = AcquireFrame();
+	if (handle.leaseId == 0)
+	{
+		return {};
+	}
+
+	// 기존 사용권을 인계한다. 이 함수에서 별도로 반납하지 않는다.
+	return FrameLease(*this, handle);
+}
+
 CapturedFrameHandle CaptureFramePool::AcquireFrame()
 {
 	// 사용권 확보 후 텍스처 참조 회수를 올린 후 핸들 형태로 반환한다.

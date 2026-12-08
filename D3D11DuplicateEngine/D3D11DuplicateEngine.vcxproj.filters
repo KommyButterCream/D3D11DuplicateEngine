@@ -23,6 +23,9 @@
     <ClCompile Include="CaptureFramePool.cpp">
       <Filter>소스 파일</Filter>
     </ClCompile>
+    <ClCompile Include="FrameLease.cpp">
+      <Filter>소스 파일</Filter>
+    </ClCompile>
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="CaptureFramePool.h">
@@ -38,6 +41,9 @@
       <Filter>헤더 파일</Filter>
     </ClInclude>
     <ClInclude Include="pch.h">
+      <Filter>헤더 파일</Filter>
+    </ClInclude>
+    <ClInclude Include="FrameLease.h">
       <Filter>헤더 파일</Filter>
     </ClInclude>
   </ItemGroup>

@@ -1,18 +1,14 @@
 #pragma once
 
-#ifdef BUILD_D3D11_DUPLICATE_ENGINE
-#define D3D11_DUPLICATE_ENGINE_API __declspec(dllexport)
-#else
-#define D3D11_DUPLICATE_ENGINE_API __declspec(dllimport)
-#endif
+#include <wrl/client.h>
+#include <wrl/wrappers/corewrappers.h>
 
 #include <stdint.h> // for uint32_t, uint64_t
 
 #include <memory> // for std::unique_ptr
 
 #include "CommonTypes.h"
-#include <wrl/client.h>
-#include <wrl/wrappers/corewrappers.h>
+#include "FrameLease.h"
 
 class CaptureFramePool;
 class D3D11RenderEngine;
@@ -59,13 +55,9 @@ public:
 	// 접근/장치 상실 시 Faulted로 전환하고 통지한다. 자동 복구하지 않는다.
 	D3D11_DUPLICATE_ENGINE_API void SetCaptureEventCallback(CaptureEventCallback funcCallback, void* userData);
 
-	// 획득한 핸들은 텍스처의 수명과 해당 슬롯의 사용권을 함께 유지한다.
-	// 여러 소비자는 각각 별도로 핸들을 획득해야 한다.
-	// 소비자는 texture를 직접 Release하지 않고 핸들 전체를 반납한다.
-	// 비동기 소비자는 소스 텍스처 사용이 끝나는 시점까지 핸들을 보관한다.
-	D3D11_DUPLICATE_ENGINE_API CapturedFrameHandle GetLatestFrameHandle();
-
-	D3D11_DUPLICATE_ENGINE_API void ReleaseLatestFrameHandle(CapturedFrameHandle& handle);
+	// 최신 프레임의 사용권을 반환한다. 획득 실패 시 빈 객체를 반환한다.
+	// 이 스레드가 보유한 사용권은 Shutdown 호출 전에 반납해야 한다.
+	[[nodiscard]] D3D11_DUPLICATE_ENGINE_API FrameLease AcquireLatestFrame();
 
 	// 초기화 또는 실행 중 기록된 마지막 오류를 조회한다.
 	D3D11_DUPLICATE_ENGINE_API HRESULT GetLastCaptureError() const;

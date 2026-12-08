@@ -1,5 +1,11 @@
 #pragma once
 
+#ifdef BUILD_D3D11_DUPLICATE_ENGINE
+#define D3D11_DUPLICATE_ENGINE_API __declspec(dllexport)
+#else
+#define D3D11_DUPLICATE_ENGINE_API __declspec(dllimport)
+#endif
+
 #define WIN32_LEAN_AND_MEAN
 #include <Windows.h>
 #include <d3d11_1.h>

@@ -11,6 +11,7 @@
 #include <wrl/wrappers/corewrappers.h>
 
 #include "CommonTypes.h"
+#include "FrameLease.h"
 
 // GPU 리소스와 슬롯 사용권을 소유한다.
 // 실행 중에는 상태 변경을 잠그며, 리소스 생성·해제는 닫힌 풀에서 수행한다.
@@ -98,8 +99,7 @@ public:
     HRESULT CreateResources(ID3D11Device& device, UINT width, UINT height);
     HRESULT DestroyResources();
 
-    CapturedFrameHandle AcquireFrame();
-    bool ReleaseFrame(CapturedFrameHandle& handle);
+    [[nodiscard]] FrameLease AcquireLease();
 
     HRESULT CheckCopyCompleted(ID3D11DeviceContext& context, int slotId);
 
@@ -109,6 +109,11 @@ public:
     HRESULT ReleaseSlotMutex(int slotId);
 
 private:
+    friend class FrameLease;
+
+    CapturedFrameHandle AcquireFrame();
+    bool ReleaseFrame(CapturedFrameHandle& handle);
+
     // nullptr 을 빈 값으로 사용하는 NT 공유 HANDLE 의 소유 타입
     // 복사 금지, 소멸할 때 보유한 Handle 을 자동으로 닫는다.
     using SharedTextureHandle = Microsoft::WRL::Wrappers::HandleT<Microsoft::WRL::Wrappers::HandleTraits::HANDLENullTraits>;
