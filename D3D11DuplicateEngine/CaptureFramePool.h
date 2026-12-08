@@ -43,12 +43,24 @@ public:
         bool operator==(const Lease&) const = default;
     };
 
+    // 리소스와 사용 회차 관리
+    HRESULT CreateResources(ID3D11Device& device, UINT width, UINT height);
+    HRESULT DestroyResources();
     bool Begin();
     void Close();
     void Drain();
+
+    // 생산자: 예약, GPU 복사, 완료 확인, 발행
     int Reserve();
     void CancelReservation(int index);
+    HRESULT AcquireSlotMutex(int slotId, DWORD timeoutMs);
+    HRESULT SubmitCopy(ID3D11DeviceContext& context, int slotId, ID3D11Texture2D& source);
+    HRESULT ReleaseSlotMutex(int slotId);
+    HRESULT CheckCopyCompleted(ID3D11DeviceContext& context, int slotId);
     bool Publish(int index, const DXGI_OUTDUPL_FRAME_INFO& frameInfo = {});
+
+    // 소비자 사용권 획득과 내부 사용권 기록 처리
+    [[nodiscard]] FrameLease AcquireLease();
     Lease Acquire();
 
     template <typename ReleaseResource>
@@ -94,27 +106,13 @@ public:
         return false;
     }
 
+    // 공유 리소스 조회
     HANDLE GetSharedHandle(std::size_t index) const;
-
-    HRESULT CreateResources(ID3D11Device& device, UINT width, UINT height);
-    HRESULT DestroyResources();
-
-    [[nodiscard]] FrameLease AcquireLease();
-
-    HRESULT CheckCopyCompleted(ID3D11DeviceContext& context, int slotId);
-
-    HRESULT SubmitCopy(ID3D11DeviceContext& context, int slotId, ID3D11Texture2D& source);
-
-    HRESULT AcquireSlotMutex(int slotId, DWORD timeoutMs);
-    HRESULT ReleaseSlotMutex(int slotId);
 
 private:
     friend class FrameLease;
 
     using CapturedFrameHandle = FrameLease::CapturedFrameHandle;
-
-    CapturedFrameHandle AcquireFrame();
-    bool ReleaseFrame(CapturedFrameHandle& handle);
 
     // nullptr 을 빈 값으로 사용하는 NT 공유 HANDLE 의 소유 타입
     // 복사 금지, 소멸할 때 보유한 Handle 을 자동으로 닫는다.
@@ -137,6 +135,9 @@ private:
         std::size_t references = 0;
         bool busy = false;
     };
+
+    CapturedFrameHandle AcquireFrame();
+    bool ReleaseFrame(CapturedFrameHandle& handle);
 
     inline static std::atomic_uint64_t s_generation = 0;
     std::mutex m_mutex;

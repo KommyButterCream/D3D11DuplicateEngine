@@ -138,6 +138,185 @@ void D3D11DuplicateEngine::Shutdown()
 	SetCaptureState(CaptureState::Idle);
 }
 
+// 콜백 등록 전에 프레임이 발행되지 않도록 Start 시 스레드를 생성한다.
+bool D3D11DuplicateEngine::StartThread()
+{
+	if (!IsInitialized() || m_startConsumed ||
+		GetCaptureState() != CaptureState::Idle || m_duplicateThread)
+	{
+		return false;
+	}
+
+	m_duplicateThread = std::make_unique<D3D11DuplicateThread>(this);
+	m_startConsumed = true;
+	RecordError(S_OK);
+	// 시작 직후 워커가 기록한 Faulted를 덮어쓰지 않도록 먼저 설정한다.
+	SetCaptureState(CaptureState::Running);
+
+	if (!m_duplicateThread->Start())
+	{
+		// ThreadBase의 시작 실패 시에는 실행 중인 워커가 없다.
+		m_duplicateThread.reset();
+		m_startConsumed = false;
+		SetCaptureState(CaptureState::Idle);
+		RecordError(E_FAIL);
+		return false;
+	}
+
+	// 스레드 생성 성공을 뜻한다. 시작 직후 오류는 상태와 콜백으로 전달한다.
+	return true;
+}
+
+void D3D11DuplicateEngine::StopThread()
+{
+	m_capturePool->Close();
+	m_startConsumed = true;
+
+	if (m_duplicateThread)
+	{
+		// 종료를 기다린 뒤 이벤트와 스레드 객체를 해제한다.
+		m_duplicateThread->Stop();
+		m_duplicateThread.reset();
+	}
+
+	if (GetCaptureState() != CaptureState::Faulted)
+	{
+		SetCaptureState(CaptureState::Idle);
+	}
+}
+
+std::uint32_t D3D11DuplicateEngine::GetFramePoolCount() const
+{
+	return static_cast<std::uint32_t>(CaptureFramePool::SlotCount);
+}
+
+HANDLE D3D11DuplicateEngine::GetFramePoolSharedHandle(std::uint32_t slot) const
+{
+	if (!IsInitialized() || slot >= CaptureFramePool::SlotCount)
+	{
+		return nullptr;
+	}
+
+	return m_capturePool->GetSharedHandle(slot);
+}
+
+void D3D11DuplicateEngine::SetFrameCaptureCallback(FrameCallback funcCallback, void* userData)
+{
+	if (m_duplicateThread)
+	{
+		RecordError(DXGI_ERROR_INVALID_CALL);
+		return;
+	}
+
+	m_userData = userData;
+	m_frameCallback = funcCallback;
+}
+
+void D3D11DuplicateEngine::SetCaptureEventCallback(CaptureEventCallback funcCallback, void* userData)
+{
+	if (m_duplicateThread)
+	{
+		RecordError(DXGI_ERROR_INVALID_CALL);
+		return;
+	}
+
+	m_eventUserData = userData;
+	m_eventCallback = funcCallback;
+}
+
+FrameLease D3D11DuplicateEngine::AcquireLatestFrame()
+{
+	return m_capturePool->AcquireLease();
+}
+
+HRESULT D3D11DuplicateEngine::GetLastCaptureError() const
+{
+	return m_lastError.load();
+}
+
+std::uint64_t D3D11DuplicateEngine::GetTargetFps() const
+{
+	return m_captureFPS.load();
+}
+
+CaptureState D3D11DuplicateEngine::GetCaptureState() const
+{
+	return m_captureState.load();
+}
+
+bool D3D11DuplicateEngine::IsImmediateContextGateEnabled() const
+{
+	return m_D3D11Engine && m_D3D11Engine->IsImmediateContextGateEnabled();
+}
+
+std::uint32_t D3D11DuplicateEngine::GetOutputCount() const
+{
+	ComPtr<IDXGIAdapter> adapter;
+
+	if (FAILED(GetDeviceAdapter(m_D3D11Engine, adapter.GetAddressOf())))
+	{
+		return 0;
+	}
+
+	std::uint32_t count = 0;
+
+	for (;;)
+	{
+		ComPtr<IDXGIOutput> output;
+
+		const HRESULT hr = adapter->EnumOutputs(count, output.GetAddressOf());
+
+		if (hr != S_OK)
+		{
+			break;
+		}
+
+		++count;
+	}
+
+	return count;
+}
+
+std::uint32_t D3D11DuplicateEngine::GetOutputWidth()
+{
+	if (!m_D3D11Engine)
+	{
+		return 0;
+	}
+
+	if (!IsInitialized())
+	{
+		return 0;
+	}
+
+	return m_duplDesc.ModeDesc.Width;
+}
+
+std::uint32_t D3D11DuplicateEngine::GetOutputHeight()
+{
+	if (!m_D3D11Engine)
+	{
+		return 0;
+	}
+
+	if (!IsInitialized())
+	{
+		return 0;
+	}
+
+	return m_duplDesc.ModeDesc.Height;
+}
+
+ID3D11Device1* D3D11DuplicateEngine::GetD3DDevice()
+{
+	if (!m_D3D11Engine)
+	{
+		return nullptr;
+	}
+
+	return m_D3D11Engine->GetD3DDevice();
+}
+
 // 재시도를 위해 실패 경로에서도 획득한 리소스를 해제해야 한다.
 HRESULT D3D11DuplicateEngine::InitializeDuplication(std::uint32_t outputIndex)
 {
@@ -222,92 +401,6 @@ void D3D11DuplicateEngine::DestroyFrameResources()
 	{
 		RecordError(hr);
 	}
-}
-
-std::uint32_t D3D11DuplicateEngine::GetFramePoolCount() const
-{
-	return static_cast<std::uint32_t>(CaptureFramePool::SlotCount);
-}
-
-HANDLE D3D11DuplicateEngine::GetFramePoolSharedHandle(std::uint32_t slot) const
-{
-	if (!IsInitialized() || slot >= CaptureFramePool::SlotCount)
-	{
-		return nullptr;
-	}
-
-	return m_capturePool->GetSharedHandle(slot);
-}
-
-// 콜백 등록 전에 프레임이 발행되지 않도록 Start 시 스레드를 생성한다.
-bool D3D11DuplicateEngine::StartThread()
-{
-	if (!IsInitialized() || m_startConsumed ||
-		GetCaptureState() != CaptureState::Idle || m_duplicateThread)
-	{
-		return false;
-	}
-
-	m_duplicateThread = std::make_unique<D3D11DuplicateThread>(this);
-	m_startConsumed = true;
-	RecordError(S_OK);
-	// 시작 직후 워커가 기록한 Faulted를 덮어쓰지 않도록 먼저 설정한다.
-	SetCaptureState(CaptureState::Running);
-
-	if (!m_duplicateThread->Start())
-	{
-		// ThreadBase의 시작 실패 시에는 실행 중인 워커가 없다.
-		m_duplicateThread.reset();
-		m_startConsumed = false;
-		SetCaptureState(CaptureState::Idle);
-		RecordError(E_FAIL);
-		return false;
-	}
-
-	// 스레드 생성 성공을 뜻한다. 시작 직후 오류는 상태와 콜백으로 전달한다.
-	return true;
-}
-
-void D3D11DuplicateEngine::StopThread()
-{
-	m_capturePool->Close();
-	m_startConsumed = true;
-
-	if (m_duplicateThread)
-	{
-		// 종료를 기다린 뒤 이벤트와 스레드 객체를 해제한다.
-		m_duplicateThread->Stop();
-		m_duplicateThread.reset();
-	}
-
-	if (GetCaptureState() != CaptureState::Faulted)
-	{
-		SetCaptureState(CaptureState::Idle);
-	}
-}
-
-void D3D11DuplicateEngine::SetFrameCaptureCallback(FrameCallback funcCallback, void* userData)
-{
-	if (m_duplicateThread)
-	{
-		RecordError(DXGI_ERROR_INVALID_CALL);
-		return;
-	}
-
-	m_userData = userData;
-	m_frameCallback = funcCallback;
-}
-
-void D3D11DuplicateEngine::SetCaptureEventCallback(CaptureEventCallback funcCallback, void* userData)
-{
-	if (m_duplicateThread)
-	{
-		RecordError(DXGI_ERROR_INVALID_CALL);
-		return;
-	}
-
-	m_eventUserData = userData;
-	m_eventCallback = funcCallback;
 }
 
 void D3D11DuplicateEngine::ProcessCaptureFrame()
@@ -595,19 +688,9 @@ HRESULT D3D11DuplicateEngine::WaitForFrameSlotCopy(int slotId)
 	}
 }
 
-FrameLease D3D11DuplicateEngine::AcquireLatestFrame()
-{
-	return m_capturePool->AcquireLease();
-}
-
 void D3D11DuplicateEngine::SetCaptureState(CaptureState state)
 {
 	m_captureState.store(state);
-}
-
-void D3D11DuplicateEngine::RecordError(HRESULT hr)
-{
-	m_lastError.store(hr);
 }
 
 void D3D11DuplicateEngine::NotifyEvent(CaptureEventCode code, HRESULT hr)
@@ -619,6 +702,11 @@ void D3D11DuplicateEngine::NotifyEvent(CaptureEventCode code, HRESULT hr)
 	{
 		callback(code, hr, userData);
 	}
+}
+
+void D3D11DuplicateEngine::RecordError(HRESULT hr)
+{
+	m_lastError.store(hr);
 }
 
 void D3D11DuplicateEngine::EnterFaulted(CaptureEventCode code, HRESULT hr)
@@ -641,92 +729,4 @@ bool D3D11DuplicateEngine::SleepUnlessStopping(std::uint32_t milliseconds)
 	}
 
 	return ::WaitForSingleObject(stopEvent, milliseconds) == WAIT_TIMEOUT;
-}
-
-HRESULT D3D11DuplicateEngine::GetLastCaptureError() const
-{
-	return m_lastError.load();
-}
-
-std::uint64_t D3D11DuplicateEngine::GetTargetFps() const
-{
-	return m_captureFPS.load();
-}
-
-CaptureState D3D11DuplicateEngine::GetCaptureState() const
-{
-	return m_captureState.load();
-}
-
-bool D3D11DuplicateEngine::IsImmediateContextGateEnabled() const
-{
-	return m_D3D11Engine && m_D3D11Engine->IsImmediateContextGateEnabled();
-}
-
-std::uint32_t D3D11DuplicateEngine::GetOutputCount() const
-{
-	ComPtr<IDXGIAdapter> adapter;
-
-	if (FAILED(GetDeviceAdapter(m_D3D11Engine, adapter.GetAddressOf())))
-	{
-		return 0;
-	}
-
-	std::uint32_t count = 0;
-
-	for (;;)
-	{
-		ComPtr<IDXGIOutput> output;
-
-		const HRESULT hr = adapter->EnumOutputs(count, output.GetAddressOf());
-
-		if (hr != S_OK)
-		{
-			break;
-		}
-
-		++count;
-	}
-
-	return count;
-}
-
-std::uint32_t D3D11DuplicateEngine::GetOutputWidth()
-{
-	if (!m_D3D11Engine)
-	{
-		return 0;
-	}
-
-	if (!IsInitialized())
-	{
-		return 0;
-	}
-
-	return m_duplDesc.ModeDesc.Width;
-}
-
-std::uint32_t D3D11DuplicateEngine::GetOutputHeight()
-{
-	if (!m_D3D11Engine)
-	{
-		return 0;
-	}
-
-	if (!IsInitialized())
-	{
-		return 0;
-	}
-
-	return m_duplDesc.ModeDesc.Height;
-}
-
-ID3D11Device1* D3D11DuplicateEngine::GetD3DDevice()
-{
-	if (!m_D3D11Engine)
-	{
-		return nullptr;
-	}
-
-	return m_D3D11Engine->GetD3DDevice();
 }

@@ -31,15 +31,15 @@ public:
 	// 콜백에서 호출하지 않는다. 소비 큐를 배출한 뒤 호출하며 남은 lease 반납을 기다린다.
 	D3D11_DUPLICATE_ENGINE_API void Shutdown();
 
-	// 풀은 항상 NT 공유 텍스처로 생성된다.
-	// 소비자는 OpenSharedResource1과 keyed mutex 키 0을 사용한다.
-	D3D11_DUPLICATE_ENGINE_API std::uint32_t GetFramePoolCount() const;
-	D3D11_DUPLICATE_ENGINE_API HANDLE GetFramePoolSharedHandle(std::uint32_t slot) const;
-
 	// 초기화 후 Idle에서 시작한다. 반환값은 스레드 생성 성공 여부다.
 	// StopThread 이후에는 Shutdown/Initialize가 필요하다. 콜백에서 정지하지 않는다.
 	D3D11_DUPLICATE_ENGINE_API bool StartThread();
 	D3D11_DUPLICATE_ENGINE_API void StopThread();
+
+	// 풀은 항상 NT 공유 텍스처로 생성된다.
+	// 소비자는 OpenSharedResource1과 keyed mutex 키 0을 사용한다.
+	D3D11_DUPLICATE_ENGINE_API std::uint32_t GetFramePoolCount() const;
+	D3D11_DUPLICATE_ENGINE_API HANDLE GetFramePoolSharedHandle(std::uint32_t slot) const;
 
 	// GPU 복사가 완료된 프레임을 발행한 뒤 캡처 스레드에서 호출한다.
 	// 알림 자체는 프레임 사용권을 전달하지 않는다. 필요하면 별도로 획득한다.
@@ -77,8 +77,6 @@ public:
 	D3D11_DUPLICATE_ENGINE_API std::uint32_t GetOutputHeight();
 
 	D3D11_DUPLICATE_ENGINE_API ID3D11Device1* GetD3DDevice();
-
-
 
 private:
 	friend class D3D11DuplicateThread;
