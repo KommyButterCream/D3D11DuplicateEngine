@@ -29,12 +29,10 @@ public:
 	D3D11DuplicateEngine(const D3D11DuplicateEngine&) = delete;
 	D3D11DuplicateEngine& operator=(const D3D11DuplicateEngine&) = delete;
 
+	// 호스트 소유의 캡처 전용 엔진을 사용하며 Shutdown 완료까지 유지해야 한다.
 	// lifecycle과 콜백 등록은 호스트 스레드에서 직렬화한다.
-	// 콜백에서 StopThread/Shutdown/삭제를 호출하지 않는다.
-	// Shutdown은 모든 lease 반납을 기다린다. 먼저 소비자를 중지/배출해야 한다.
-	// 외부 엔진은 Shutdown이 끝날 때까지 장치와 gate를 유지해야 한다.
-	// 초기화 / 종료
-	bool Initialize(D3D11RenderEngine* D3D11Engine = nullptr, uint32_t outputIndex = 0, uint64_t targetFps = 60);
+	bool Initialize(D3D11RenderEngine& captureEngine, const CaptureConfig& config);
+	// 콜백에서 호출하지 않는다. 소비 큐를 배출한 뒤 호출하며 남은 lease 반납을 기다린다.
 	void Shutdown();
 
 	// 풀은 항상 NT 공유 텍스처로 생성된다.
@@ -46,18 +44,25 @@ public:
 	bool StartThread();
 	void StopThread();
 
-	// 프레임 발행 직후 캡처 스레드에서 호출된다.
+	// GPU 복사가 완료된 프레임을 발행한 뒤 캡처 스레드에서 호출한다.
+	// 알림 자체는 프레임 사용권을 전달하지 않는다. 필요하면 별도로 획득한다.
+	// 콜백은 짧게 처리하고, 예외를 밖으로 전달하지 않는다.
+	// userData는 캡처 스레드 종료까지 유효해야 한다.
 	void SetFrameCaptureCallback(FrameCallback funcCallback, void* userData);
 
 	// 접근/장치 상실 시 Faulted로 전환하고 통지한다. 자동 복구하지 않는다.
 	void SetCaptureEventCallback(CaptureEventCallback funcCallback, void* userData);
 
-	// 프레임 사용 후 ReleaseLatestFrameHandle로 반납한다.
+	// 획득한 핸들은 텍스처의 수명과 해당 슬롯의 사용권을 함께 유지한다.
+	// 여러 소비자는 각각 별도로 핸들을 획득해야 한다.
+	// 소비자는 texture를 직접 Release하지 않고 핸들 전체를 반납한다.
+	// 비동기 소비자는 소스 텍스처 사용이 끝나는 시점까지 핸들을 보관한다.
 	CapturedFrameHandle GetLatestFrameHandle();
+
 	void ReleaseLatestFrameHandle(CapturedFrameHandle& handle);
 
-	// 통계 / 진단
-	CaptureStats GetStats() const;
+	// 초기화 또는 실행 중 기록된 마지막 오류를 조회한다.
+	HRESULT GetLastCaptureError() const;
 
 	// 초기화 시 지정한 목표 캡처 FPS.
 	uint64_t GetTargetFps() const;
@@ -126,14 +131,13 @@ private:
 	// 초기화 시 설정
 	volatile LONG m_initialized = FALSE;
 
-	bool m_ownsD3D11Engine = false;
-
 	// lifecycle 호출은 호스트 한 스레드에서 직렬화한다.
 	// StopThread 이후에는 Shutdown/Initialize를 거쳐야 다시 시작할 수 있다.
 	bool m_started = false;
 	CaptureFramePoolState* m_poolState = nullptr;
 
 	// D3D / DXGI 리소스
+	// 호스트 소유 엔진을 빌려 사용한다. 여기서 삭제하지 않는다.
 	D3D11RenderEngine* m_D3D11Engine = nullptr;
 
 	IDXGIOutput1* m_dxgiOutput = nullptr;
@@ -148,21 +152,8 @@ private:
 	uint32_t m_frameWidth = 0;
 	uint32_t m_frameHeight = 0;
 
-	// FPS 설정, 통계, 상태를 서로 다른 캐시 라인에 둔다.
+	// 초기화 시 설정한 목표 FPS.
 	alignas(64) volatile LONG64 m_captureFPS = 0;
-
-	// 통계 카운터
-	alignas(64) volatile LONG64 m_capturedFrameCount = 0;
-
-	volatile LONG64 m_skippedFrameCount = 0;
-
-	volatile LONG64 m_droppedFrameCount = 0;
-
-	volatile LONG64 m_timeoutCount = 0;
-
-	volatile LONG64 m_accessLostCount = 0;
-
-	volatile LONG64 m_invalidReleaseCount = 0;
 
 	// 상태 / 마지막 오류
 	alignas(64) volatile LONG m_captureState = static_cast<LONG>(CaptureState::Idle);

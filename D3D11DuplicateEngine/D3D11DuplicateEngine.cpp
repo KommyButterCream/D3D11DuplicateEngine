@@ -50,67 +50,33 @@ D3D11DuplicateEngine::~D3D11DuplicateEngine()
 	delete m_poolState;
 }
 
-bool D3D11DuplicateEngine::Initialize(D3D11RenderEngine* D3D11Engine, uint32_t outputIndex, uint64_t targetFps)
+bool D3D11DuplicateEngine::Initialize(D3D11RenderEngine& captureEngine, const CaptureConfig& config)
 {
-	// 사용 중인 풀을 암묵적으로 파괴하지 않는다.
 	if (IsInitialized())
 	{
 		return false;
 	}
 
-	// 초기 스트리밍의 지원 범위는 1~240 FPS로 제한한다.
-	if (targetFps == 0 || targetFps > 240)
+	if (config.targetFps == 0 || config.targetFps > 240)
 	{
+		RecordError(E_INVALIDARG);
 		return false;
 	}
 
-	::WriteRelease64(&m_captureFPS, static_cast<LONG64>(targetFps));
-
-	if (D3D11Engine)
+	if (!captureEngine.IsDeviceAvailable() ||
+		!captureEngine.GetD3DDevice() ||
+		!captureEngine.GetD3DDeviceContext())
 	{
-		// 외부 장치의 gate 정책과 수명은 호스트가 관리한다.
-		m_D3D11Engine = D3D11Engine;
-		m_ownsD3D11Engine = false;
-	}
-	else
-	{
-		RenderEngineConfig renderEngineConfig = {};
-		renderEngineConfig.initD2D = false;
-		renderEngineConfig.initD3D = true;
-#if defined(_DEBUG)
-		renderEngineConfig.initDebugLayer = true;
-#endif
-		renderEngineConfig.initFontManager = false;
-
-		m_D3D11Engine = new D3D11RenderEngine();
-		if (!m_D3D11Engine)
-		{
-			return false;
-		}
-
-		m_ownsD3D11Engine = true;
-
-		// 내부 생성 장치는 gate를 활성화한 뒤 초기화한다.
-		if (!m_D3D11Engine->SetImmediateContextGateEnabled(true))
-		{
-			Shutdown();
-			return false;
-		}
-
-		if (!m_D3D11Engine->Initialize(renderEngineConfig))
-		{
-			Shutdown();
-			return false;
-		}
-
-		if (!m_D3D11Engine || !m_D3D11Engine->IsDeviceAvailable())
-		{
-			Shutdown();
-			return false;
-		}
+		RecordError(E_INVALIDARG);
+		return false;
 	}
 
-	const HRESULT hr = InitializeDuplication(outputIndex);
+	// 장치 생성과 gate 설정은 호스트가 완료한 상태로 전달한다.
+	m_D3D11Engine = &captureEngine;
+
+	::WriteRelease64(&m_captureFPS, static_cast<LONG64>(config.targetFps));
+
+	const HRESULT hr = InitializeDuplication(config.outputIndex);
 	if (FAILED(hr))
 	{
 		RecordError(hr);
@@ -131,12 +97,7 @@ bool D3D11DuplicateEngine::Initialize(D3D11RenderEngine* D3D11Engine, uint32_t o
 	}
 
 	m_started = false;
-	::InterlockedExchange64(&m_capturedFrameCount, 0);
-	::InterlockedExchange64(&m_skippedFrameCount, 0);
-	::InterlockedExchange64(&m_droppedFrameCount, 0);
-	::InterlockedExchange64(&m_timeoutCount, 0);
-	::InterlockedExchange64(&m_accessLostCount, 0);
-	::InterlockedExchange64(&m_invalidReleaseCount, 0);
+
 	RecordError(S_OK);
 	::InterlockedExchange(&m_initialized, TRUE);
 	SetCaptureState(CaptureState::Running);
@@ -165,12 +126,8 @@ void D3D11DuplicateEngine::Shutdown()
 	m_duplDesc = {};
 	m_outputDesc = {};
 
-	if (m_ownsD3D11Engine && m_D3D11Engine)
-	{
-		delete m_D3D11Engine;
-	}
+	// 외부 엔진은 삭제하지 않고 연결만 해제한다.
 	m_D3D11Engine = nullptr;
-	m_ownsD3D11Engine = false;
 
 	::InterlockedExchange(&m_initialized, FALSE);
 	SetCaptureState(CaptureState::Idle);
@@ -462,8 +419,6 @@ void D3D11DuplicateEngine::ProcessCaptureFrame()
 	// 변경 없는 프레임은 발행하지 않지만 DXGI 획득 프레임은 반납한다.
 	if (!captureFrame.desktopUpdated)
 	{
-		::InterlockedIncrement64(&m_skippedFrameCount);
-
 		const HRESULT hr = ReleaseFrame();
 
 		if (FAILED(hr))
@@ -488,7 +443,6 @@ void D3D11DuplicateEngine::ProcessCaptureFrame()
 	switch (publishResult)
 	{
 	case FramePublishResult::Published:
-		::InterlockedIncrement64(&m_capturedFrameCount);
 		if (m_frameCallback)
 		{
 			m_frameCallback(m_userData);
@@ -496,10 +450,7 @@ void D3D11DuplicateEngine::ProcessCaptureFrame()
 		break;
 
 	case FramePublishResult::Cancelled:
-		break;
-
 	case FramePublishResult::Dropped:
-		::InterlockedIncrement64(&m_droppedFrameCount);
 		break;
 
 	case FramePublishResult::Failed:
@@ -525,8 +476,6 @@ bool D3D11DuplicateEngine::AcquireFrame(UINT timeout_ms, CaptureFrameResult& out
 	if (hr == DXGI_ERROR_WAIT_TIMEOUT)
 	{
 		// 화면 변경이 없는 타임아웃은 오류로 처리하지 않는다.
-		::InterlockedIncrement64(&m_timeoutCount);
-
 		return false;
 	}
 
@@ -538,8 +487,6 @@ bool D3D11DuplicateEngine::AcquireFrame(UINT timeout_ms, CaptureFrameResult& out
 			? CaptureEventCode::AccessLost
 			: ((hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET)
 				? CaptureEventCode::DeviceRemoved : CaptureEventCode::Faulted);
-		if (code == CaptureEventCode::AccessLost)
-			::InterlockedIncrement64(&m_accessLostCount);
 		EnterFaulted(code, hr);
 
 		return false;
@@ -764,8 +711,8 @@ void D3D11DuplicateEngine::ReleaseLatestFrameHandle(CapturedFrameHandle& handle)
 
 	if (!released)
 	{
-		// 복제 핸들/다른 generation의 반납은 COM 객체와 현재 슬롯을 건드리지 않는다.
-		::InterlockedIncrement64(&m_invalidReleaseCount);
+		// 잘못된 반납은 거부하며 현재 슬롯과 COM 참조를 변경하지 않는다.
+		RecordError(E_INVALIDARG);
 	}
 
 	handle = {};
@@ -814,23 +761,9 @@ bool D3D11DuplicateEngine::SleepUnlessStopping(uint32_t milliseconds)
 	return ::WaitForSingleObject(stopEvent, milliseconds) == WAIT_TIMEOUT;
 }
 
-CaptureStats D3D11DuplicateEngine::GetStats() const
+HRESULT D3D11DuplicateEngine::GetLastCaptureError() const
 {
-	const auto read64 = [](const volatile LONG64& value) -> uint64_t
-	{
-		return static_cast<uint64_t>(::ReadAcquire64(&value));
-	};
-
-	CaptureStats stats = {};
-	stats.capturedFrames = read64(m_capturedFrameCount);
-	stats.skippedFrames = read64(m_skippedFrameCount);
-	stats.droppedFrames = read64(m_droppedFrameCount);
-	stats.timeoutCount = read64(m_timeoutCount);
-	stats.accessLostCount = read64(m_accessLostCount);
-	stats.invalidReleaseCount = read64(m_invalidReleaseCount);
-	stats.lastError = static_cast<HRESULT>(::ReadAcquire(&m_lastError));
-
-	return stats;
+	return static_cast<HRESULT>(::ReadAcquire(&m_lastError));
 }
 
 uint64_t D3D11DuplicateEngine::GetTargetFps() const

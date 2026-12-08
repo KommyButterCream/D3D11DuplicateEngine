@@ -5,6 +5,14 @@
 #include <d3d11_1.h>
 #include <dxgi1_2.h>
 #include <stdint.h> // for uint32_t, uint64_t
+#include <cstdint> // for std::uint32_t, std::uint64_t
+
+// 실행 중 변경하지 않는다. 설정 변경은 종료 후 재초기화로 적용한다.
+struct CaptureConfig
+{
+	std::uint32_t outputIndex = 0;
+	std::uint64_t targetFps = 60;
+};
 
 // 캡처된 프레임의 결과물
 struct CaptureFrameResult
@@ -36,17 +44,6 @@ enum class CaptureEventCode : uint32_t
 // 캡처 스레드에서 호출된다. 블로킹 작업을 하면 안 된다.
 using CaptureEventCallback = void(*)(CaptureEventCode code, HRESULT hr, void* userData);
 
-struct CaptureStats
-{
-	uint64_t capturedFrames = 0;        // 풀/공유 텍스처에 실제로 발행한 프레임
-	uint64_t skippedFrames = 0;         // 화면 변화가 없어 발행을 건너뛴 프레임
-	uint64_t droppedFrames = 0;         // 소비자가 밀려 버린 프레임
-	uint64_t timeoutCount = 0;          // AcquireNextFrame 타임아웃 횟수
-	uint64_t accessLostCount = 0;       // duplication 접근 상실 횟수
-	uint64_t invalidReleaseCount = 0;   // 잘못된 핸들 반납 횟수(호출자 버그 지표)
-	HRESULT lastError = S_OK;
-};
-
 // 공유 프레임 풀의 keyed mutex 규약.
 //
 // 키를 하나만 쓴다. 생산자 키 / 소비자 키를 번갈아 쓰는 방식은 두 쪽이
@@ -77,7 +74,8 @@ struct CapturedFrameSlot
 	DXGI_OUTDUPL_FRAME_INFO frameInfo = {};
 };
 
-// 복사는 소유권 추가가 아니다. 획득한 lease마다 정확히 한 번 반납한다.
+// 구조체 복사는 사용권 추가가 아니다.
+// 획득한 핸들마다 정확히 한 번 반납하며, 반납 후 texture를 사용하지 않는다.
 struct CapturedFrameHandle
 {
 	ID3D11Texture2D* texture = nullptr;
