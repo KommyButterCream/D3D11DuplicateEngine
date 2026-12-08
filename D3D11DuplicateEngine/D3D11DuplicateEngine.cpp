@@ -96,15 +96,16 @@ bool D3D11DuplicateEngine::Initialize(D3D11RenderEngine& captureEngine, const Ca
 
 	if (!m_capturePool->Begin())
 	{
+		RecordError(DXGI_ERROR_INVALID_CALL);
 		Shutdown();
 		return false;
 	}
 
-	m_started = false;
+	m_startConsumed = false;
 
 	RecordError(S_OK);
+	SetCaptureState(CaptureState::Idle);
 	m_initialized.store(true);
-	SetCaptureState(CaptureState::Running);
 
 	return true;
 }
@@ -241,44 +242,43 @@ HANDLE D3D11DuplicateEngine::GetFramePoolSharedHandle(uint32_t slot) const
 // 콜백 등록 전에 프레임이 발행되지 않도록 Start 시 스레드를 생성한다.
 bool D3D11DuplicateEngine::StartThread()
 {
-	if (!IsInitialized() || m_started || GetCaptureState() != CaptureState::Running)
+	if (!IsInitialized() || m_startConsumed ||
+		GetCaptureState() != CaptureState::Idle || m_duplicateThread)
 	{
 		return false;
 	}
 
-	if (m_duplicateThread && m_duplicateThread->IsRunning())
+	m_duplicateThread = std::make_unique<D3D11DuplicateThread>(this);
+	m_startConsumed = true;
+	RecordError(S_OK);
+	// 시작 직후 워커가 기록한 Faulted를 덮어쓰지 않도록 먼저 설정한다.
+	SetCaptureState(CaptureState::Running);
+
+	if (!m_duplicateThread->Start())
 	{
+		// ThreadBase의 시작 실패 시에는 실행 중인 워커가 없다.
+		m_duplicateThread.reset();
+		m_startConsumed = false;
+		SetCaptureState(CaptureState::Idle);
+		RecordError(E_FAIL);
 		return false;
 	}
 
-	if (!m_duplicateThread)
-	{
-		m_duplicateThread = std::make_unique<D3D11DuplicateThread>(this);
-	}
-
-	m_started = m_duplicateThread->Start();
-
-	return m_started;
+	// 스레드 생성 성공을 뜻한다. 시작 직후 오류는 상태와 콜백으로 전달한다.
+	return true;
 }
 
 void D3D11DuplicateEngine::StopThread()
 {
 	m_capturePool->Close();
-	m_started = true;
+	m_startConsumed = true;
 
-	if (!m_duplicateThread)
+	if (m_duplicateThread)
 	{
-		if (GetCaptureState() != CaptureState::Faulted)
-		{
-			SetCaptureState(CaptureState::Idle);
-		}
-
-		return;
+		// 종료를 기다린 뒤 이벤트와 스레드 객체를 해제한다.
+		m_duplicateThread->Stop();
+		m_duplicateThread.reset();
 	}
-
-	// 스레드 정지 처리를 마친 뒤 객체를 해제한다.
-	m_duplicateThread->Stop();
-	m_duplicateThread.reset();
 
 	if (GetCaptureState() != CaptureState::Faulted)
 	{
@@ -288,12 +288,24 @@ void D3D11DuplicateEngine::StopThread()
 
 void D3D11DuplicateEngine::SetFrameCaptureCallback(FrameCallback funcCallback, void* userData)
 {
+	if (m_duplicateThread)
+	{
+		RecordError(DXGI_ERROR_INVALID_CALL);
+		return;
+	}
+
 	m_userData = userData;
 	m_frameCallback = funcCallback;
 }
 
 void D3D11DuplicateEngine::SetCaptureEventCallback(CaptureEventCallback funcCallback, void* userData)
 {
+	if (m_duplicateThread)
+	{
+		RecordError(DXGI_ERROR_INVALID_CALL);
+		return;
+	}
+
 	m_eventUserData = userData;
 	m_eventCallback = funcCallback;
 }

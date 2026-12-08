@@ -40,7 +40,8 @@ public:
 	D3D11_DUPLICATE_ENGINE_API uint32_t GetFramePoolCount() const;
 	D3D11_DUPLICATE_ENGINE_API HANDLE GetFramePoolSharedHandle(uint32_t slot) const;
 
-	// 캡처 스레드 제어
+	// 초기화 후 Idle에서 시작한다. 반환값은 스레드 생성 성공 여부다.
+	// StopThread 이후에는 Shutdown/Initialize가 필요하다. 콜백에서 정지하지 않는다.
 	D3D11_DUPLICATE_ENGINE_API bool StartThread();
 	D3D11_DUPLICATE_ENGINE_API void StopThread();
 
@@ -48,6 +49,8 @@ public:
 	// 알림 자체는 프레임 사용권을 전달하지 않는다. 필요하면 별도로 획득한다.
 	// 콜백은 짧게 처리하고, 예외를 밖으로 전달하지 않는다.
 	// userData는 캡처 스레드 종료까지 유효해야 한다.
+	// 두 콜백 등록 함수는 수명 호출과 같은 호스트 스레드에서 호출한다.
+	// 스레드 객체가 있으면 등록 변경을 거부하고 DXGI_ERROR_INVALID_CALL을 기록한다.
 	D3D11_DUPLICATE_ENGINE_API void SetFrameCaptureCallback(FrameCallback funcCallback, void* userData);
 
 	// 접근/장치 상실 시 Faulted로 전환하고 통지한다. 자동 복구하지 않는다.
@@ -118,9 +121,10 @@ private:
 	// 초기화 시 설정
 	std::atomic<bool> m_initialized{ false };
 
-	// lifecycle 호출은 호스트 한 스레드에서 직렬화한다.
+	// lifecycle 및 콜백 등록 호출은 호스트 한 스레드에서 직렬화한다.
 	// StopThread 이후에는 Shutdown/Initialize를 거쳐야 다시 시작할 수 있다.
-	bool m_started = false;
+	// 현재 초기화 회차에서 시작했거나 정지하여 재시작할 수 없는지 표시한다.
+	bool m_startConsumed = false;
 	std::unique_ptr<CaptureFramePool> m_capturePool;
 
 	// D3D / DXGI 리소스
