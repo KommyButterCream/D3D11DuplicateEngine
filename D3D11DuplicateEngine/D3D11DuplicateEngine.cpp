@@ -305,6 +305,7 @@ void D3D11DuplicateEngine::SetCaptureEventCallback(CaptureEventCallback funcCall
 
 void D3D11DuplicateEngine::ProcessCaptureFrame()
 {
+	// 프레임 획득 후 프레임 풀에 텍스처를 복사하고 슬롯 정보를 업데이트 한다.
 	if (GetCaptureState() != CaptureState::Running)
 	{
 		return;
@@ -338,6 +339,7 @@ void D3D11DuplicateEngine::ProcessCaptureFrame()
 		return;
 	}
 
+	// 캡쳐 프레임을 슬롯을 하나 할당받아 풀에 저장한다.
 	HRESULT publishError = S_OK;
 	const FramePublishResult publishResult = CopyCaptureTextureToPool(captureFrame.texture, captureFrame.frameInfo, publishError);
 
@@ -465,6 +467,7 @@ D3D11DuplicateEngine::FramePublishResult D3D11DuplicateEngine::CopyCaptureTextur
 		return FramePublishResult::Cancelled;
 	}
 
+	// 풀에서 사용 가능한 슬롯을 하나 예약한다.
 	const int slotId = m_capturePool->Reserve();
 	if (slotId < 0)
 	{
@@ -491,20 +494,26 @@ D3D11DuplicateEngine::FramePublishResult D3D11DuplicateEngine::CopyCaptureTextur
 			return FramePublishResult::Cancelled;
 		}
 
+		// 예약 후 해당 슬롯의 Keyed mutex 획득 시도
 		const HRESULT hr = m_capturePool->AcquireSlotMutex(slotId, 1);
 		if (hr == S_OK)
+		{
+			// Keyed mutex 획득 성공!
 			break;
+		}
 
 		if (hr != WAIT_TIMEOUT)
 		{
-			error = hr == WAIT_ABANDONED
-				? HRESULT_FROM_WIN32(WAIT_ABANDONED) : (FAILED(hr) ? hr : E_FAIL);
+			// Keyed mutex 획득 실패...
+			error = hr == WAIT_ABANDONED ? HRESULT_FROM_WIN32(WAIT_ABANDONED) : (FAILED(hr) ? hr : E_FAIL);
 
 			return FramePublishResult::Failed;
 		}
 
 		if (::GetTickCount64() - acquireStarted >= FRAME_POOL_MUTEX_TIMEOUT_MS)
 		{
+			// Keyed mutex 획득을 여러번 시도했으나
+			// FRAME_POOL_MUTEX_TIMEOUT_MS 시간이 지나면 예약을 취소한다.
 			m_capturePool->CancelReservation(slotId);
 
 			return FramePublishResult::Dropped;
@@ -514,7 +523,10 @@ D3D11DuplicateEngine::FramePublishResult D3D11DuplicateEngine::CopyCaptureTextur
 	{
 		D3D11ImmediateContextGuard guard(m_D3D11Engine->GetImmediateContextGate());
 
+		// 캡쳐 텍스처를 Slot 소유 텍스처 풀에 복사후 GPU 에 작업을 제출
 		const HRESULT submitResult = m_capturePool->SubmitCopy(*context, slotId, *capturedTexture);
+
+		// 복사 잡업 이후 획득한 Keyed mutex 반납
 		const HRESULT releaseResult = m_capturePool->ReleaseSlotMutex(slotId);
 
 		error = FAILED(submitResult) ? submitResult : releaseResult;
@@ -526,6 +538,7 @@ D3D11DuplicateEngine::FramePublishResult D3D11DuplicateEngine::CopyCaptureTextur
 	}
 
 	// 제출 후 중단/오류가 난 슬롯은 BUSY로 남긴다. 새 generation에서만 재생성한다.
+	// 복사 완료 여부 조회
 	const HRESULT waitResult = WaitForFrameSlotCopy(slotId);
 	if (waitResult == S_FALSE)
 	{
@@ -538,14 +551,18 @@ D3D11DuplicateEngine::FramePublishResult D3D11DuplicateEngine::CopyCaptureTextur
 		return FramePublishResult::Failed;
 	}
 
+	// 복사 완료가 확인되면 해당 슬롯에 새 프레임 정보, 다음 프레임 번호, 상태 등을 업데이트
 	return m_capturePool->Publish(slotId, frameInfo) ? FramePublishResult::Published : FramePublishResult::Cancelled;
 }
 
 HRESULT D3D11DuplicateEngine::WaitForFrameSlotCopy(int slotId)
 {
+	// 슬롯에 텍스처 복사가 완료되었는지 확인
+	// SubmitCopy 가 성공했다고 GPU 복사가 끝난 것이 아니므로 Query 로 확인한다.
 	ID3D11DeviceContext* context = m_D3D11Engine->GetD3DDeviceContext();
 	const ULONGLONG started = ::GetTickCount64();
 
+	// kCopyTimeout_ms 시간 동안 텍스처 복사 완료를 반복하여 확인
 	for (;;)
 	{
 		if (!SleepUnlessStopping(0))
@@ -562,9 +579,12 @@ HRESULT D3D11DuplicateEngine::WaitForFrameSlotCopy(int slotId)
 
 		if (hr == S_OK)
 		{
+			// 복사 완료 확인
 			return S_OK;
 		}
 
+		// 복사 완료가 확인 되지 않았으므로
+		// kCopyTimeout_ms 시간 동안 반복하여 확인한다.
 		// GetData의 S_FALSE는 복사 진행 중이므로 계속 기다린다.
 		if (hr != S_FALSE)
 		{

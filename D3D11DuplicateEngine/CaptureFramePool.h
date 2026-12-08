@@ -5,7 +5,7 @@
 #include <condition_variable> // for std::condition_variable
 #include <cstddef> // for std::size_t
 #include <cstdint> // for std::uint64_t
-#include <mutex> // for std::mutex, std::lock_guard, std::unique_lock
+#include <mutex> // for std::mutex, std::lock_guard
 
 #include <wrl/client.h>
 #include <wrl/wrappers/corewrappers.h>
@@ -17,143 +17,83 @@
 class CaptureFramePool
 {
 public:
+    CaptureFramePool() = default;
+    ~CaptureFramePool() = default;
+
+    CaptureFramePool(const CaptureFramePool&) = delete;
+    CaptureFramePool& operator=(const CaptureFramePool&) = delete;
+    CaptureFramePool(CaptureFramePool&&) = delete;
+    CaptureFramePool& operator=(CaptureFramePool&&) = delete;
+
+public:
+    // 버퍼 풀의 슬롯 수량
     static constexpr std::size_t SlotCount = 4;
+
+    // 미반납 상태로 유지할 수 있는 사용권의 최대 개수
     static constexpr std::size_t MaxLeases = 64;
 
+    // 슬롯을 사용하는 소비자의 사용권, 사용중이니 덮어쓰지 말라는 기록
     struct Lease
     {
         int slotId = -1;
         std::uint64_t frameId = 0;
-        std::uint64_t generation = 0;
+        std::uint64_t generation = 0;   // 이전 실행에서 받은 Lease 와 구분하기 위한 generation
         std::uint64_t leaseId = 0;
         bool operator==(const Lease&) const = default;
     };
 
-    // 생산자 종료 및 기존 lease 반납 후에만 새 generation을 시작한다.
-    bool Begin()
-    {
-        std::lock_guard lock(m_mutex);
-        if (m_open || m_leaseCount != 0)
-            return false;
-        m_slots = {};
-        m_leases = {};
-        m_latest = -1;
-        m_frameId = 0;
-        m_nextLeaseId = 0;
-        m_generation = ++s_generation;
-        m_open = true;
-        return true;
-    }
+    bool Begin();
+    void Close();
+    void Drain();
+    int Reserve();
+    void CancelReservation(int index);
+    bool Publish(int index, const DXGI_OUTDUPL_FRAME_INFO& frameInfo = {});
+    Lease Acquire();
 
-    void Close()
-    {
-        std::lock_guard lock(m_mutex);
-        m_open = false;
-    }
-
-    void Drain()
-    {
-        std::unique_lock lock(m_mutex);
-        m_drained.wait(lock, [this] { return m_leaseCount == 0; });
-    }
-
-    int Reserve()
-    {
-        std::lock_guard lock(m_mutex);
-        if (!m_open)
-            return -1;
-        for (std::size_t offset = 1; offset <= SlotCount; ++offset)
-        {
-            const int index = (m_latest + static_cast<int>(offset)) % static_cast<int>(SlotCount);
-            Slot& slot = m_slots[index];
-            // 새 발행이 성공할 때까지 정지 화면의 최신 프레임을 보존한다.
-            if (index == m_latest || slot.busy || slot.references != 0)
-                continue;
-            slot.busy = true;
-            return index;
-        }
-        return -1;
-    }
-
-    // GPU 작업을 제출하지 않은 경우에만 예약을 되돌릴 수 있다.
-    void CancelReservation(int index)
-    {
-        std::lock_guard lock(m_mutex);
-        m_slots[index].busy = false;
-    }
-
-    // 생산자가 GPU 복사 완료를 확인한 슬롯만 발행한다.
-    bool Publish(int index, const DXGI_OUTDUPL_FRAME_INFO& frameInfo = {})
-    {
-        std::lock_guard lock(m_mutex);
-
-        if (!m_open ||
-            index < 0 ||
-            index >= static_cast<int>(SlotCount) ||
-            !m_slots[index].busy)
-        {
-            return false;
-        }
-
-        m_resources[index].frameInfo = frameInfo;
-
-        Slot& slot = m_slots[index];
-        slot.frameId = ++m_frameId;
-        slot.busy = false;
-        m_latest = index;
-        return true;
-    }
-
-    Lease Acquire()
-    {
-        std::lock_guard lock(m_mutex);
-        if (!m_open || m_latest < 0)
-            return {};
-        for (Lease& entry : m_leases)
-        {
-            if (entry.leaseId != 0)
-                continue;
-            entry = {m_latest, m_slots[m_latest].frameId, m_generation, ++m_nextLeaseId};
-            ++m_slots[m_latest].references;
-            ++m_leaseCount;
-            return entry;
-        }
-        return {};
-    }
-
-    // 검증 및 COM 참조 반납을 슬롯 재사용/풀 파괴보다 먼저 끝낸다.
     template <typename ReleaseResource>
     bool Release(const Lease& lease, ReleaseResource releaseResource)
     {
-        std::lock_guard lock(m_mutex);
+        // 상황에 따른 적절한 release 함수가 수행되도록 템플릿 형태로 람다식을 받는다.
+        // 
+        // 소비자 사용권 반납
+        std::lock_guard<std::mutex> lock(m_mutex);
         if (lease.leaseId == 0 || lease.generation != m_generation)
+        {
+            // lease 가 빈 칸이 아니고 generation 유효성 확인
             return false;
+        }
+
         for (Lease& entry : m_leases)
         {
+            // 반환할 lease 정보와 일치하는 것을 찾는다.
             if (!(entry == lease))
+            {
                 continue;
+            }
+
+            // 찾았으면 입력받은 람다식 반납 함수 출
             if (!releaseResource(entry.slotId))
+            {
                 return false;
+            }
+
+            // 해당 슬롯 참조를 감소시키고 lease 정보를 빈 칸으로 만든다.
             --m_slots[entry.slotId].references;
             entry = {};
+
             if (--m_leaseCount == 0)
+            {
+                // 모든 리스가 반납되었으면 알림
                 m_drained.notify_all();
+            }
+
             return true;
         }
+
         return false;
     }
 
-    // 빌려주는 핸들이므로 호출자가 CloseHandle하지 않는다.
-    // 조회와 사용은 호스트가 리소스 생성·해제와 직렬화해야 한다.
-    HANDLE GetSharedHandle(std::size_t index) const
-    {
-        if (index >= SlotCount)
-        {
-            return nullptr;
-        }
-
-        return m_resources[index].sharedHandle.Get();
-    }
+    HANDLE GetSharedHandle(std::size_t index) const;
 
     HRESULT CreateResources(ID3D11Device& device, UINT width, UINT height);
     HRESULT DestroyResources();
@@ -172,16 +112,16 @@ private:
     // nullptr 을 빈 값으로 사용하는 NT 공유 HANDLE 의 소유 타입
     // 복사 금지, 소멸할 때 보유한 Handle 을 자동으로 닫는다.
     using SharedTextureHandle = Microsoft::WRL::Wrappers::HandleT<Microsoft::WRL::Wrappers::HandleTraits::HANDLENullTraits>;
-    
+
     struct CapturedFrameSlot
     {
-    	SharedTextureHandle sharedHandle;
-    
-    	Microsoft::WRL::ComPtr<ID3D11Texture2D> texture;
-    	Microsoft::WRL::ComPtr<IDXGIKeyedMutex> keyedMutex;
-    	Microsoft::WRL::ComPtr<ID3D11Query> copyDoneQuery;
-    
-    	DXGI_OUTDUPL_FRAME_INFO frameInfo = {};
+        SharedTextureHandle sharedHandle;                   // 다른 D3D11 device에서 이 리소스를 열 때 사용하는 NT 공유 핸들
+
+        Microsoft::WRL::ComPtr<ID3D11Texture2D> texture;    // 캡처 화면이 복사될 텍스처
+        Microsoft::WRL::ComPtr<IDXGIKeyedMutex> keyedMutex; // 서로 다른 device의 해당 리소스 접근 동기화
+        Microsoft::WRL::ComPtr<ID3D11Query> copyDoneQuery;  // 생산자가 제출한 GPU 복사 완료를 확인
+
+        DXGI_OUTDUPL_FRAME_INFO frameInfo = {};             // 해당 프레임의 DXGI 정보
     };
 
     struct Slot
@@ -194,16 +134,16 @@ private:
     inline static std::atomic_uint64_t s_generation = 0;
     std::mutex m_mutex;
     std::condition_variable m_drained;
-    std::array<Slot, SlotCount> m_slots = {};
-    std::array<Lease, MaxLeases> m_leases = {};
 
-    // 텍스처, keyed mutex, 완료 쿼리와 공유 HANDLE을 소유한다.
-    std::array<CapturedFrameSlot, SlotCount> m_resources;
+    std::array<Slot, SlotCount> m_slots = {};             // 사용 상태
+    std::array<Lease, MaxLeases> m_leases = {};           // Lease 리스트, 최대 MaxLeases 대여 가능
+    std::array<CapturedFrameSlot, SlotCount> m_resources; // GPU 리소스
 
     std::size_t m_leaseCount = 0;
     std::uint64_t m_generation = 0;
     std::uint64_t m_frameId = 0;
     std::uint64_t m_nextLeaseId = 0;
-    int m_latest = -1;
+
+    int m_latest = -1;      // 복사가 완료되어 소비 가능한 최신 프레임 인덱스 번호
     bool m_open = false;
 };
