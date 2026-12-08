@@ -277,7 +277,7 @@ FrameLease CaptureFramePool::AcquireLease()
 	return FrameLease(*this, handle);
 }
 
-CapturedFrameHandle CaptureFramePool::AcquireFrame()
+CaptureFramePool::CapturedFrameHandle CaptureFramePool::AcquireFrame()
 {
 	// 사용권 확보 후 텍스처 참조 회수를 올린 후 핸들 형태로 반환한다.
 	const Lease lease = Acquire();

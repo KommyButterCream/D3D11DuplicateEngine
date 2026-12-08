@@ -1,13 +1,11 @@
 #pragma once
 
 #include <wrl/client.h>
-#include <wrl/wrappers/corewrappers.h>
 
-#include <stdint.h> // for uint32_t, uint64_t
 
 #include <memory> // for std::unique_ptr
 #include <atomic> // for std::atomic
-#include <cstdint> // for std::uint64_t
+#include <cstdint> // for std::uint32_t, std::uint64_t
 
 #include "CommonTypes.h"
 #include "FrameLease.h"
@@ -15,8 +13,6 @@
 class CaptureFramePool;
 class D3D11RenderEngine;
 class D3D11DuplicateThread;
-struct IDXGIOutput1;
-struct IDXGIOutputDuplication;
 
 using FrameCallback = void(*)(void* userData);
 
@@ -37,8 +33,8 @@ public:
 
 	// 풀은 항상 NT 공유 텍스처로 생성된다.
 	// 소비자는 OpenSharedResource1과 keyed mutex 키 0을 사용한다.
-	D3D11_DUPLICATE_ENGINE_API uint32_t GetFramePoolCount() const;
-	D3D11_DUPLICATE_ENGINE_API HANDLE GetFramePoolSharedHandle(uint32_t slot) const;
+	D3D11_DUPLICATE_ENGINE_API std::uint32_t GetFramePoolCount() const;
+	D3D11_DUPLICATE_ENGINE_API HANDLE GetFramePoolSharedHandle(std::uint32_t slot) const;
 
 	// 초기화 후 Idle에서 시작한다. 반환값은 스레드 생성 성공 여부다.
 	// StopThread 이후에는 Shutdown/Initialize가 필요하다. 콜백에서 정지하지 않는다.
@@ -64,7 +60,7 @@ public:
 	D3D11_DUPLICATE_ENGINE_API HRESULT GetLastCaptureError() const;
 
 	// 초기화 시 지정한 목표 캡처 FPS.
-	D3D11_DUPLICATE_ENGINE_API uint64_t GetTargetFps() const;
+	D3D11_DUPLICATE_ENGINE_API std::uint64_t GetTargetFps() const;
 
 	// 상태 / 설정 조회
 	bool IsInitialized() const { return m_initialized.load(); }
@@ -74,11 +70,11 @@ public:
 	D3D11_DUPLICATE_ENGINE_API bool IsImmediateContextGateEnabled() const;
 
 	// 현재 장치 어댑터의 모니터 수. 초기화 전에는 0을 반환한다.
-	D3D11_DUPLICATE_ENGINE_API uint32_t GetOutputCount() const;
+	D3D11_DUPLICATE_ENGINE_API std::uint32_t GetOutputCount() const;
 
 	// 해상도 변경은 Shutdown 후 Initialize로 적용한다.
-	D3D11_DUPLICATE_ENGINE_API uint32_t GetOutputWidth();
-	D3D11_DUPLICATE_ENGINE_API uint32_t GetOutputHeight();
+	D3D11_DUPLICATE_ENGINE_API std::uint32_t GetOutputWidth();
+	D3D11_DUPLICATE_ENGINE_API std::uint32_t GetOutputHeight();
 
 	D3D11_DUPLICATE_ENGINE_API ID3D11Device1* GetD3DDevice();
 
@@ -87,8 +83,16 @@ public:
 private:
 	friend class D3D11DuplicateThread;
 
+	// DXGI에서 빌린 캡처 결과다. 텍스처는 엔진의 ReleaseFrame까지 유효하다.
+	struct CaptureFrameResult
+	{
+		ID3D11Texture2D* texture = nullptr;
+		DXGI_OUTDUPL_FRAME_INFO frameInfo = {};
+		bool desktopUpdated = false;
+	};
+
 	// 초기화 / 리소스 관리
-	HRESULT InitializeDuplication(uint32_t outputIndex);
+	HRESULT InitializeDuplication(std::uint32_t outputIndex);
 
 	bool CreateFrameResources();
 	void DestroyFrameResources();
@@ -115,7 +119,7 @@ private:
 	void EnterFaulted(CaptureEventCode code, HRESULT hr);
 
 	// 정지 요청으로 대기가 중단되면 false. 캡처 스레드 전용.
-	bool SleepUnlessStopping(uint32_t milliseconds);
+	bool SleepUnlessStopping(std::uint32_t milliseconds);
 
 private:
 	// 초기화 시 설정
@@ -137,7 +141,6 @@ private:
 	DXGI_OUTDUPL_DESC m_duplDesc = {};
 	DXGI_OUTPUT_DESC m_outputDesc = {};
 
-	static constexpr size_t POOL_COUNT = 4;
 
 	// 초기화 시 설정한 목표 FPS.
 	std::atomic<std::uint64_t> m_captureFPS{ 0 };

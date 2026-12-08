@@ -10,7 +10,6 @@
 #include <Windows.h>
 #include <d3d11_1.h>
 #include <dxgi1_2.h>
-#include <stdint.h> // for uint32_t, uint64_t
 #include <cstdint> // for std::uint32_t, std::uint64_t
 
 // 실행 중 변경하지 않는다. 설정 변경은 종료 후 재초기화로 적용한다.
@@ -20,26 +19,15 @@ struct CaptureConfig
 	std::uint64_t targetFps = 60;
 };
 
-// 캡처된 프레임의 결과물
-struct CaptureFrameResult
-{
-	ID3D11Texture2D* texture = nullptr;      // 캡처된 텍스처
-	DXGI_OUTDUPL_FRAME_INFO frameInfo = {};   // 프레임 갱신 시각 등 DXGI 정보
-
-	// 데스크톱 이미지가 실제로 갱신되었는가(frameInfo.LastPresentTime != 0).
-	// false 면 마우스만 움직인 것이고 화면 내용은 직전 프레임과 같다.
-	bool desktopUpdated = false;
-};
-
 // 캡처 파이프라인의 진행 상태.
-enum class CaptureState : uint32_t
+enum class CaptureState : std::uint32_t
 {
-	Idle = 0,
+	Idle = 0, // 초기화 전 또는 캡처 스레드가 실행 중이지 않은 상태
 	Running = 1,
 	Faulted = 3, // 기존 호스트 ABI 값을 유지한다. 2는 사용하지 않는다.
 };
 
-enum class CaptureEventCode : uint32_t
+enum class CaptureEventCode : std::uint32_t
 {
 	None = 0,
 	AccessLost = 1,
@@ -64,14 +52,3 @@ constexpr UINT64 FRAME_POOL_MUTEX_KEY = 0;
 // 잡지 못하면 그 프레임을 버린다. INFINITE 는 쓰지 않는다 —
 // 이 구조를 도입한 이유 자체가 무기한 대기를 없애는 것이었다.
 constexpr DWORD FRAME_POOL_MUTEX_TIMEOUT_MS = 100;
-
-// 구조체 복사는 사용권 추가가 아니다.
-// 획득한 핸들마다 정확히 한 번 반납하며, 반납 후 texture를 사용하지 않는다.
-struct CapturedFrameHandle
-{
-	ID3D11Texture2D* texture = nullptr;
-	LONG slotId = -1;
-	uint64_t frameId = 0ULL;
-	uint64_t generation = 0;
-	uint64_t leaseId = 0;
-};

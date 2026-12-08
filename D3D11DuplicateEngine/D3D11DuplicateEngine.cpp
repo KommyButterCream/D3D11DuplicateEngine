@@ -9,6 +9,7 @@
 using Microsoft::WRL::ComPtr;
 
 #include <memory> // for std::make_unique
+#include <cstdint> // for std::uint32_t, std::uint64_t
 
 namespace
 {
@@ -46,7 +47,6 @@ namespace
 D3D11DuplicateEngine::D3D11DuplicateEngine()
 	: m_capturePool(std::make_unique<CaptureFramePool>())
 {
-	static_assert(POOL_COUNT == CaptureFramePool::SlotCount);
 }
 
 D3D11DuplicateEngine::~D3D11DuplicateEngine()
@@ -139,7 +139,7 @@ void D3D11DuplicateEngine::Shutdown()
 }
 
 // 재시도를 위해 실패 경로에서도 획득한 리소스를 해제해야 한다.
-HRESULT D3D11DuplicateEngine::InitializeDuplication(uint32_t outputIndex)
+HRESULT D3D11DuplicateEngine::InitializeDuplication(std::uint32_t outputIndex)
 {
 	if (!m_D3D11Engine)
 	{
@@ -224,14 +224,14 @@ void D3D11DuplicateEngine::DestroyFrameResources()
 	}
 }
 
-uint32_t D3D11DuplicateEngine::GetFramePoolCount() const
+std::uint32_t D3D11DuplicateEngine::GetFramePoolCount() const
 {
-	return static_cast<uint32_t>(POOL_COUNT);
+	return static_cast<std::uint32_t>(CaptureFramePool::SlotCount);
 }
 
-HANDLE D3D11DuplicateEngine::GetFramePoolSharedHandle(uint32_t slot) const
+HANDLE D3D11DuplicateEngine::GetFramePoolSharedHandle(std::uint32_t slot) const
 {
-	if (!IsInitialized() || slot >= POOL_COUNT)
+	if (!IsInitialized() || slot >= CaptureFramePool::SlotCount)
 	{
 		return nullptr;
 	}
@@ -351,6 +351,7 @@ void D3D11DuplicateEngine::ProcessCaptureFrame()
 
 	// 반납 실패 시에도 COM 참조를 정리하고 콜백 대신 오류를 통지한다.
 	const HRESULT releaseResult = ReleaseFrame();
+
 	if (FAILED(releaseResult))
 	{
 		EnterFaulted(CaptureEventCode::Faulted, releaseResult);
@@ -630,7 +631,7 @@ void D3D11DuplicateEngine::EnterFaulted(CaptureEventCode code, HRESULT hr)
 	NotifyEvent(code, hr);
 }
 
-bool D3D11DuplicateEngine::SleepUnlessStopping(uint32_t milliseconds)
+bool D3D11DuplicateEngine::SleepUnlessStopping(std::uint32_t milliseconds)
 {
 	HANDLE stopEvent = m_duplicateThread ? m_duplicateThread->GetStopEvent() : nullptr;
 	if (!stopEvent)
@@ -647,7 +648,7 @@ HRESULT D3D11DuplicateEngine::GetLastCaptureError() const
 	return m_lastError.load();
 }
 
-uint64_t D3D11DuplicateEngine::GetTargetFps() const
+std::uint64_t D3D11DuplicateEngine::GetTargetFps() const
 {
 	return m_captureFPS.load();
 }
@@ -662,7 +663,7 @@ bool D3D11DuplicateEngine::IsImmediateContextGateEnabled() const
 	return m_D3D11Engine && m_D3D11Engine->IsImmediateContextGateEnabled();
 }
 
-uint32_t D3D11DuplicateEngine::GetOutputCount() const
+std::uint32_t D3D11DuplicateEngine::GetOutputCount() const
 {
 	ComPtr<IDXGIAdapter> adapter;
 
@@ -671,7 +672,7 @@ uint32_t D3D11DuplicateEngine::GetOutputCount() const
 		return 0;
 	}
 
-	uint32_t count = 0;
+	std::uint32_t count = 0;
 
 	for (;;)
 	{
@@ -690,7 +691,7 @@ uint32_t D3D11DuplicateEngine::GetOutputCount() const
 	return count;
 }
 
-uint32_t D3D11DuplicateEngine::GetOutputWidth()
+std::uint32_t D3D11DuplicateEngine::GetOutputWidth()
 {
 	if (!m_D3D11Engine)
 	{
@@ -705,7 +706,7 @@ uint32_t D3D11DuplicateEngine::GetOutputWidth()
 	return m_duplDesc.ModeDesc.Width;
 }
 
-uint32_t D3D11DuplicateEngine::GetOutputHeight()
+std::uint32_t D3D11DuplicateEngine::GetOutputHeight()
 {
 	if (!m_D3D11Engine)
 	{

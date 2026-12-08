@@ -111,6 +111,8 @@ public:
 private:
     friend class FrameLease;
 
+    using CapturedFrameHandle = FrameLease::CapturedFrameHandle;
+
     CapturedFrameHandle AcquireFrame();
     bool ReleaseFrame(CapturedFrameHandle& handle);
 
