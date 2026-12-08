@@ -96,19 +96,10 @@ private:
 	bool AcquireFrame(UINT timeout_ms, CaptureFrameResult& outResult);
 	HRESULT ReleaseFrame();
 
-	enum class FramePublishResult
-	{
-		Published,
-		Dropped,
-		Cancelled,
-		Failed
-	};
-
-	// GPU 복사가 완료된 슬롯만 발행한다.
-	FramePublishResult CopyCaptureTextureToPool(
+	// GPU 복사가 완료된 슬롯만 발행한다. S_OK: 발행, S_FALSE: 미발행, 실패 HRESULT: 오류.
+	HRESULT CopyCaptureTextureToPool(
 		ID3D11Texture2D* capturedTexture,
-		const DXGI_OUTDUPL_FRAME_INFO& frameInfo,
-		HRESULT& error);
+		const DXGI_OUTDUPL_FRAME_INFO& frameInfo);
 
 	// S_OK: 복사 완료, S_FALSE: 정지 요청, 실패 HRESULT: GPU 오류 또는 시간 초과.
 	HRESULT WaitForFrameSlotCopy(int slotId);

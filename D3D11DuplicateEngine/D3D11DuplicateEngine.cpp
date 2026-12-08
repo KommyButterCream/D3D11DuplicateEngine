@@ -335,8 +335,7 @@ void D3D11DuplicateEngine::ProcessCaptureFrame()
 	}
 
 	// 캡쳐 프레임을 슬롯을 하나 할당받아 풀에 저장한다.
-	HRESULT publishError = S_OK;
-	const FramePublishResult publishResult = CopyCaptureTextureToPool(captureFrame.texture, captureFrame.frameInfo, publishError);
+	const HRESULT publishResult = CopyCaptureTextureToPool(captureFrame.texture, captureFrame.frameInfo);
 
 	// 반납 실패 시에도 COM 참조를 정리하고 콜백 대신 오류를 통지한다.
 	const HRESULT releaseResult = ReleaseFrame();
@@ -346,22 +345,15 @@ void D3D11DuplicateEngine::ProcessCaptureFrame()
 		return;
 	}
 
-	switch (publishResult)
+	if (FAILED(publishResult))
 	{
-	case FramePublishResult::Published:
-		if (m_frameCallback)
-		{
-			m_frameCallback(m_userData);
-		}
-		break;
+		EnterFaulted(CaptureEventCode::Faulted, publishResult);
+		return;
+	}
 
-	case FramePublishResult::Cancelled:
-	case FramePublishResult::Dropped:
-		break;
-
-	case FramePublishResult::Failed:
-		EnterFaulted(CaptureEventCode::Faulted, publishError);
-		break;
+	if (publishResult == S_OK && m_frameCallback)
+	{
+		m_frameCallback(m_userData);
 	}
 }
 
@@ -445,28 +437,23 @@ HRESULT D3D11DuplicateEngine::ReleaseFrame()
 	return result;
 }
 
-D3D11DuplicateEngine::FramePublishResult D3D11DuplicateEngine::CopyCaptureTextureToPool(
-	ID3D11Texture2D* capturedTexture,
-	const DXGI_OUTDUPL_FRAME_INFO& frameInfo,
-	HRESULT& error)
+HRESULT D3D11DuplicateEngine::CopyCaptureTextureToPool(ID3D11Texture2D* capturedTexture, const DXGI_OUTDUPL_FRAME_INFO& frameInfo)
 {
-	error = S_OK;
 	if (!capturedTexture || !m_D3D11Engine)
 	{
-		error = E_POINTER;
-		return FramePublishResult::Failed;
+		return E_POINTER;
 	}
 
 	if (!SleepUnlessStopping(0))
 	{
-		return FramePublishResult::Cancelled;
+		return S_FALSE;
 	}
 
 	// 풀에서 사용 가능한 슬롯을 하나 예약한다.
 	const int slotId = m_capturePool->Reserve();
 	if (slotId < 0)
 	{
-		return FramePublishResult::Dropped;
+		return S_FALSE;
 	}
 
 	ID3D11DeviceContext* context = m_D3D11Engine->GetD3DDeviceContext();
@@ -474,8 +461,7 @@ D3D11DuplicateEngine::FramePublishResult D3D11DuplicateEngine::CopyCaptureTextur
 	{
 		// GPU 작업 제출 전이므로 예약을 되돌린다.
 		m_capturePool->CancelReservation(slotId);
-		error = E_POINTER;
-		return FramePublishResult::Failed;
+		return E_POINTER;
 	}
 
 	// 다른 device의 사용 종료를 기다리는 동안 context gate는 잡지 않는다.
@@ -486,7 +472,7 @@ D3D11DuplicateEngine::FramePublishResult D3D11DuplicateEngine::CopyCaptureTextur
 		if (!SleepUnlessStopping(0))
 		{
 			m_capturePool->CancelReservation(slotId);
-			return FramePublishResult::Cancelled;
+			return S_FALSE;
 		}
 
 		// 예약 후 해당 슬롯의 Keyed mutex 획득 시도
@@ -500,9 +486,7 @@ D3D11DuplicateEngine::FramePublishResult D3D11DuplicateEngine::CopyCaptureTextur
 		if (hr != WAIT_TIMEOUT)
 		{
 			// Keyed mutex 획득 실패...
-			error = hr == WAIT_ABANDONED ? HRESULT_FROM_WIN32(WAIT_ABANDONED) : (FAILED(hr) ? hr : E_FAIL);
-
-			return FramePublishResult::Failed;
+			return hr == WAIT_ABANDONED ? HRESULT_FROM_WIN32(WAIT_ABANDONED) : (FAILED(hr) ? hr : E_FAIL);
 		}
 
 		if (::GetTickCount64() - acquireStarted >= FRAME_POOL_MUTEX_TIMEOUT_MS)
@@ -511,25 +495,26 @@ D3D11DuplicateEngine::FramePublishResult D3D11DuplicateEngine::CopyCaptureTextur
 			// FRAME_POOL_MUTEX_TIMEOUT_MS 시간이 지나면 예약을 취소한다.
 			m_capturePool->CancelReservation(slotId);
 
-			return FramePublishResult::Dropped;
+			return S_FALSE;
 		}
 	}
 
+	HRESULT copyResult = S_OK;
 	{
 		D3D11ImmediateContextGuard guard(m_D3D11Engine->GetImmediateContextGate());
 
 		// 캡쳐 텍스처를 Slot 소유 텍스처 풀에 복사후 GPU 에 작업을 제출
 		const HRESULT submitResult = m_capturePool->SubmitCopy(*context, slotId, *capturedTexture);
 
-		// 복사 잡업 이후 획득한 Keyed mutex 반납
+		// 복사 작업 이후 획득한 Keyed mutex 반납
 		const HRESULT releaseResult = m_capturePool->ReleaseSlotMutex(slotId);
 
-		error = FAILED(submitResult) ? submitResult : releaseResult;
+		copyResult = FAILED(submitResult) ? submitResult : releaseResult;
 	}
 
-	if (FAILED(error))
+	if (FAILED(copyResult))
 	{
-		return FramePublishResult::Failed;
+		return copyResult;
 	}
 
 	// 제출 후 중단/오류가 난 슬롯은 BUSY로 남긴다. 새 generation에서만 재생성한다.
@@ -537,17 +522,16 @@ D3D11DuplicateEngine::FramePublishResult D3D11DuplicateEngine::CopyCaptureTextur
 	const HRESULT waitResult = WaitForFrameSlotCopy(slotId);
 	if (waitResult == S_FALSE)
 	{
-		return FramePublishResult::Cancelled;
+		return S_FALSE;
 	}
 
 	if (FAILED(waitResult))
 	{
-		error = waitResult;
-		return FramePublishResult::Failed;
+		return waitResult;
 	}
 
 	// 복사 완료가 확인되면 해당 슬롯에 새 프레임 정보, 다음 프레임 번호, 상태 등을 업데이트
-	return m_capturePool->Publish(slotId, frameInfo) ? FramePublishResult::Published : FramePublishResult::Cancelled;
+	return m_capturePool->Publish(slotId, frameInfo) ? S_OK : S_FALSE;
 }
 
 HRESULT D3D11DuplicateEngine::WaitForFrameSlotCopy(int slotId)
