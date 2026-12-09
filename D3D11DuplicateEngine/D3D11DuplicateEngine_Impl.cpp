@@ -6,7 +6,6 @@
 #include "../../../Module/D3D11Engine/Core/D3D11RenderEngine.h"
 
 #include <wrl/client.h>
-using Microsoft::WRL::ComPtr;
 
 #include <memory> // for std::make_unique
 #include <cstdint> // for std::int32_t, std::uint32_t, std::uint64_t
@@ -30,7 +29,7 @@ namespace
 			return E_POINTER;
 		}
 
-		ComPtr<IDXGIDevice> dxgiDevice;
+		Microsoft::WRL::ComPtr<IDXGIDevice> dxgiDevice;
 
 		const HRESULT hr = engine->GetD3DDevice()->QueryInterface(IID_PPV_ARGS(dxgiDevice.GetAddressOf()));
 
@@ -64,6 +63,7 @@ bool D3D11DuplicateEngine_Impl::Initialize(D3D11RenderEngine& captureEngine, con
 	if (config.targetFps == 0 || config.targetFps > 240)
 	{
 		RecordError(E_INVALIDARG);
+
 		return false;
 	}
 
@@ -72,6 +72,7 @@ bool D3D11DuplicateEngine_Impl::Initialize(D3D11RenderEngine& captureEngine, con
 		!captureEngine.GetD3DDeviceContext())
 	{
 		RecordError(E_INVALIDARG);
+
 		return false;
 	}
 
@@ -85,12 +86,14 @@ bool D3D11DuplicateEngine_Impl::Initialize(D3D11RenderEngine& captureEngine, con
 	{
 		RecordError(hr);
 		Shutdown();
+
 		return false;
 	}
 
 	if (!CreateFrameResources())
 	{
 		Shutdown();
+
 		return false;
 	}
 
@@ -98,6 +101,7 @@ bool D3D11DuplicateEngine_Impl::Initialize(D3D11RenderEngine& captureEngine, con
 	{
 		RecordError(DXGI_ERROR_INVALID_CALL);
 		Shutdown();
+
 		return false;
 	}
 
@@ -149,7 +153,9 @@ bool D3D11DuplicateEngine_Impl::StartThread()
 
 	m_duplicateThread = std::make_unique<D3D11DuplicateThread>(this);
 	m_startConsumed = true;
+
 	RecordError(S_OK);
+
 	// 시작 직후 워커가 기록한 Faulted를 덮어쓰지 않도록 먼저 설정한다.
 	SetCaptureState(CaptureState::Running);
 
@@ -160,6 +166,7 @@ bool D3D11DuplicateEngine_Impl::StartThread()
 		m_startConsumed = false;
 		SetCaptureState(CaptureState::Idle);
 		RecordError(E_FAIL);
+
 		return false;
 	}
 
@@ -251,7 +258,7 @@ bool D3D11DuplicateEngine_Impl::IsImmediateContextGateEnabled() const
 
 std::uint32_t D3D11DuplicateEngine_Impl::GetOutputCount() const
 {
-	ComPtr<IDXGIAdapter> adapter;
+	Microsoft::WRL::ComPtr<IDXGIAdapter> adapter;
 
 	if (FAILED(GetDeviceAdapter(m_D3D11Engine, adapter.GetAddressOf())))
 	{
@@ -262,7 +269,7 @@ std::uint32_t D3D11DuplicateEngine_Impl::GetOutputCount() const
 
 	for (;;)
 	{
-		ComPtr<IDXGIOutput> output;
+		Microsoft::WRL::ComPtr<IDXGIOutput> output;
 
 		const HRESULT hr = adapter->EnumOutputs(count, output.GetAddressOf());
 
@@ -326,7 +333,7 @@ HRESULT D3D11DuplicateEngine_Impl::InitializeDuplication(std::uint32_t outputInd
 	}
 
 	// 장치를 만든 어댑터의 output을 사용한다.
-	ComPtr<IDXGIAdapter> adapter;
+	Microsoft::WRL::ComPtr<IDXGIAdapter> adapter;
 
 	HRESULT hr = GetDeviceAdapter(m_D3D11Engine, adapter.GetAddressOf());
 
@@ -335,7 +342,7 @@ HRESULT D3D11DuplicateEngine_Impl::InitializeDuplication(std::uint32_t outputInd
 		return hr;
 	}
 
-	ComPtr<IDXGIOutput> output;
+	Microsoft::WRL::ComPtr<IDXGIOutput> output;
 
 	hr = adapter->EnumOutputs(outputIndex, output.GetAddressOf());
 
@@ -376,6 +383,7 @@ bool D3D11DuplicateEngine_Impl::CreateFrameResources()
 	if (!m_D3D11Engine || !m_D3D11Engine->GetD3DDevice())
 	{
 		RecordError(E_POINTER);
+
 		return false;
 	}
 
@@ -387,6 +395,7 @@ bool D3D11DuplicateEngine_Impl::CreateFrameResources()
 	if (FAILED(hr))
 	{
 		RecordError(hr);
+
 		return false;
 	}
 
@@ -473,7 +482,7 @@ bool D3D11DuplicateEngine_Impl::AcquireFrame(UINT timeout_ms, CaptureFrameResult
 
 	outResult = {};
 
-	ComPtr<IDXGIResource> desktopResource;
+	Microsoft::WRL::ComPtr<IDXGIResource> desktopResource;
 	DXGI_OUTDUPL_FRAME_INFO frameInfo = {};
 
 	HRESULT hr = m_deskDupl->AcquireNextFrame(timeout_ms, &frameInfo, desktopResource.GetAddressOf());
@@ -716,6 +725,7 @@ void D3D11DuplicateEngine_Impl::EnterFaulted(CaptureEventCode code, HRESULT hr)
 {
 	ReleaseFrame();
 	m_capturePool->Close();
+
 	// 정리 중 발생한 오류보다 Faulted 전환을 일으킨 최초 오류를 보존한다.
 	RecordError(hr);
 
@@ -736,14 +746,17 @@ HRESULT D3D11DuplicateEngine_Impl::SleepUnlessStopping(std::uint32_t millisecond
 	{
 		return S_OK;
 	}
+
 	if (result == WAIT_OBJECT_0)
 	{
 		return S_FALSE;
 	}
+
 	if (result == WAIT_FAILED)
 	{
 		const DWORD error = ::GetLastError();
 		return error != ERROR_SUCCESS ? HRESULT_FROM_WIN32(error) : E_FAIL;
 	}
+
 	return E_UNEXPECTED;
 }
