@@ -10,6 +10,7 @@ using Microsoft::WRL::ComPtr;
 
 HRESULT CaptureFramePool::CreateResources(ID3D11Device& device, UINT width, UINT height)
 {
+	// 슬롯별 공유 텍스처와 GPU 동기화 리소스를 생성한다.
 	if (width == 0 || height == 0)
 	{
 		return E_INVALIDARG;
@@ -88,6 +89,7 @@ HRESULT CaptureFramePool::CreateResources(ID3D11Device& device, UINT width, UINT
 
 HRESULT CaptureFramePool::DestroyResources()
 {
+	// 풀이 닫히고 모든 사용권이 반납된 상태에서 GPU 리소스를 해제한다.
 	std::lock_guard<std::mutex> lock(m_mutex);
 
 	if (m_open || m_leaseCount != 0)
@@ -197,6 +199,7 @@ void CaptureFramePool::CancelReservation(std::int32_t index)
 
 HRESULT CaptureFramePool::LockSlotTexture(std::int32_t slotId, DWORD timeoutMs)
 {
+	// 지정한 슬롯의 공유 텍스처에 대한 keyed mutex를 제한 시간 동안 획득한다.
 	if (slotId < 0 || slotId >= static_cast<std::int32_t>(SlotCount))
 	{
 		return E_INVALIDARG;
@@ -213,6 +216,7 @@ HRESULT CaptureFramePool::LockSlotTexture(std::int32_t slotId, DWORD timeoutMs)
 
 HRESULT CaptureFramePool::SubmitCopy(ID3D11DeviceContext& context, std::int32_t slotId, ID3D11Texture2D& source)
 {
+	// 원본 텍스처의 슬롯 복사와 완료 확인 쿼리를 GPU에 제출한다.
 	if (slotId < 0 || slotId >= static_cast<std::int32_t>(SlotCount))
 	{
 		return E_INVALIDARG;
@@ -234,6 +238,7 @@ HRESULT CaptureFramePool::SubmitCopy(ID3D11DeviceContext& context, std::int32_t 
 
 HRESULT CaptureFramePool::UnlockSlotTexture(std::int32_t slotId)
 {
+	// 지정한 슬롯의 공유 텍스처에 대한 keyed mutex를 해제한다.
 	if (slotId < 0 || slotId >= static_cast<std::int32_t>(SlotCount))
 	{
 		return E_INVALIDARG;
@@ -250,6 +255,7 @@ HRESULT CaptureFramePool::UnlockSlotTexture(std::int32_t slotId)
 
 HRESULT CaptureFramePool::CheckCopyCompleted(ID3D11DeviceContext& context, std::int32_t slotId)
 {
+	// 슬롯에 제출한 GPU 복사 작업의 완료 여부를 조회한다.
 	if (slotId < 0 || slotId >= static_cast<std::int32_t>(SlotCount))
 	{
 		return E_INVALIDARG;
@@ -292,12 +298,21 @@ bool CaptureFramePool::Publish(std::int32_t index)
 
 FrameLease CaptureFramePool::AcquireLatestLease()
 {
+	// 최신 슬롯에 대한 사용권 하나를 발급
+
+	// 소비자가 최신 프레임을 획득하면 FrameLease를 받는다.
+	// 이 객체가 살아 있는 동안에는 다음 두 가지가 유지됩니다.
+	// 1) 텍스처의 COM 참조를 유지해서 텍스처 객체가 해제되지 않도록 한다.
+	// 2) 해당 슬롯의 사용 횟수를 유지해서 생산자가 그 슬롯에 다른 프레임을 덮어쓰지 못하게 한다.
+
     std::lock_guard<std::mutex> lock(m_mutex);
+
     if (!m_open || m_latest < 0)
     {
         return {};
     }
 
+	// 풀에서 최신 인덱스 슬롯에 텍스처가 있는지 확인.
     ID3D11Texture2D* texture = m_resources[m_latest].texture.Get();
     if (!texture)
     {
@@ -308,16 +323,21 @@ FrameLease CaptureFramePool::AcquireLatestLease()
     {
         if (entry.leaseId != 0)
         {
+			// 0이 아니면 비어있는 기록이 아니므로 다음 비어있는 기록을 찾으러 간다.
             continue;
         }
 
         // 기록과 텍스처 참조를 함께 확보한 뒤 RAII 객체에 인계한다.
         entry = { m_latest, m_slots[m_latest].frameId, m_generation, ++m_nextLeaseId };
-        ++m_slots[m_latest].references;
+       
+		// 해당 슬롯의 레퍼런스 카운트와 리스 카운트 증가.
+		++m_slots[m_latest].references;
         ++m_leaseCount;
-        texture->AddRef();
-        return FrameLease(*this, texture, entry.slotId, entry.frameId,
-            entry.generation, entry.leaseId);
+        
+		// 텍스처가 해제되지 않도록 참조 추가
+		texture->AddRef();
+
+        return FrameLease(*this, texture, entry.slotId, entry.frameId, entry.generation, entry.leaseId);
     }
 
     return {};
@@ -325,6 +345,7 @@ FrameLease CaptureFramePool::AcquireLatestLease()
 
 HANDLE CaptureFramePool::GetSharedHandle(std::size_t index) const noexcept
 {
+	// 지정한 슬롯의 NT 공유 텍스처 핸들을 소유권 이전 없이 반환한다.
 	if (index >= SlotCount)
 	{
 		return nullptr;
@@ -335,15 +356,19 @@ HANDLE CaptureFramePool::GetSharedHandle(std::size_t index) const noexcept
 
 bool CaptureFramePool::ReleaseLease(const FrameLease& lease)
 {
+	// 발급 기록을 확인하고 사용권 하나를 회수.
+    // 사용권과 텍스처를 검증한 뒤 참조를 해제하고 사용권 기록을 반납한다.
     std::lock_guard<std::mutex> lock(m_mutex);
+
     if (lease.m_leaseId == 0 || lease.m_generation != m_generation)
     {
         return false;
     }
 
-    const LeaseRecord record = {
-        lease.m_slotId, lease.m_frameId, lease.m_generation, lease.m_leaseId
-    };
+	// 레코드 정보를 생성 후 일치하는 것을 찾아 참조를 해제하고
+	// 해당 리소스 슬롯의 참조 횟수도 내린다.
+	// 해당 인덱스의 LeaseRecord 도 초기화 하여 다음 Acquire 에 재사용 할 수 있도록 한다.
+    const LeaseRecord record = { lease.m_slotId, lease.m_frameId, lease.m_generation, lease.m_leaseId };
     for (LeaseRecord& entry : m_leases)
     {
         if (!(entry == record))
@@ -358,12 +383,16 @@ bool CaptureFramePool::ReleaseLease(const FrameLease& lease)
 
         // 텍스처 참조를 해제한 뒤 슬롯 재사용과 종료 대기를 허용한다.
         lease.m_texture->Release();
+
         --m_slots[entry.slotId].references;
+
         entry = {};
+        
         if (--m_leaseCount == 0)
         {
             m_drained.notify_all();
         }
+        
         return true;
     }
 

@@ -46,15 +46,18 @@ namespace
 D3D11DuplicateEngine_Impl::D3D11DuplicateEngine_Impl()
 	: m_capturePool(std::make_unique<CaptureFramePool>())
 {
+	// 캡처 프레임과 소비자 사용권을 관리할 풀을 준비한다.
 }
 
 D3D11DuplicateEngine_Impl::~D3D11DuplicateEngine_Impl()
 {
+	// 캡처를 종료하고 사용권 반납을 기다린 뒤 보유 리소스를 정리한다.
 	Shutdown();
 }
 
 bool D3D11DuplicateEngine_Impl::Initialize(D3D11RenderEngine& captureEngine, const CaptureConfig& config)
 {
+	// 캡처 설정을 검증하고 지정 출력의 DXGI 복제와 프레임 풀을 초기화한다.
 	if (IsInitialized())
 	{
 		return false;
@@ -145,6 +148,7 @@ void D3D11DuplicateEngine_Impl::Shutdown()
 // 콜백 등록 전에 프레임이 발행되지 않도록 Start 시 스레드를 생성한다.
 bool D3D11DuplicateEngine_Impl::StartThread()
 {
+	// 초기화된 엔진의 캡처 스레드를 생성하고 실행 상태로 전환한다.
 	if (!IsInitialized() || m_startConsumed ||
 		GetCaptureState() != CaptureState::Idle || m_duplicateThread)
 	{
@@ -176,6 +180,7 @@ bool D3D11DuplicateEngine_Impl::StartThread()
 
 void D3D11DuplicateEngine_Impl::StopThread()
 {
+	// 풀의 신규 작업을 차단하고 캡처 스레드가 종료될 때까지 기다린다.
 	m_capturePool->Close();
 	m_startConsumed = true;
 
@@ -194,11 +199,13 @@ void D3D11DuplicateEngine_Impl::StopThread()
 
 std::uint32_t D3D11DuplicateEngine_Impl::GetFramePoolCount() const noexcept
 {
+	// 공유 프레임 풀의 슬롯 개수를 반환한다.
 	return static_cast<std::uint32_t>(CaptureFramePool::SlotCount);
 }
 
 HANDLE D3D11DuplicateEngine_Impl::GetFramePoolSharedHandle(std::uint32_t slot) const noexcept
 {
+	// 초기화 상태와 슬롯 범위를 확인한 뒤 공유 텍스처 핸들을 반환한다.
 	if (!IsInitialized() || slot >= CaptureFramePool::SlotCount)
 	{
 		return nullptr;
@@ -209,6 +216,7 @@ HANDLE D3D11DuplicateEngine_Impl::GetFramePoolSharedHandle(std::uint32_t slot) c
 
 void D3D11DuplicateEngine_Impl::SetFrameCaptureCallback(FrameCallback funcCallback, void* userData) noexcept
 {
+	// 캡처 스레드 생성 전에 프레임 발행 알림 콜백과 사용자 데이터를 등록한다.
 	if (m_duplicateThread)
 	{
 		RecordError(DXGI_ERROR_INVALID_CALL);
@@ -221,6 +229,7 @@ void D3D11DuplicateEngine_Impl::SetFrameCaptureCallback(FrameCallback funcCallba
 
 void D3D11DuplicateEngine_Impl::SetCaptureEventCallback(CaptureEventCallback funcCallback, void* userData) noexcept
 {
+	// 캡처 스레드 생성 전에 상태 이벤트 콜백과 사용자 데이터를 등록한다.
 	if (m_duplicateThread)
 	{
 		RecordError(DXGI_ERROR_INVALID_CALL);
@@ -233,31 +242,37 @@ void D3D11DuplicateEngine_Impl::SetCaptureEventCallback(CaptureEventCallback fun
 
 FrameLease D3D11DuplicateEngine_Impl::AcquirePublishedFrame()
 {
+	// 풀에 발행된 최신 프레임의 소비자 사용권을 획득한다.
 	return m_capturePool->AcquireLatestLease();
 }
 
 HRESULT D3D11DuplicateEngine_Impl::GetLastCaptureError() const noexcept
 {
+	// 마지막으로 기록된 캡처 오류 코드를 반환한다.
 	return m_lastError.load();
 }
 
 std::uint64_t D3D11DuplicateEngine_Impl::GetTargetFps() const noexcept
 {
+	// 설정된 목표 캡처 프레임률을 반환한다.
 	return m_captureFPS.load();
 }
 
 CaptureState D3D11DuplicateEngine_Impl::GetCaptureState() const noexcept
 {
+	// 현재 캡처 상태를 원자적으로 조회한다.
 	return m_captureState.load();
 }
 
 bool D3D11DuplicateEngine_Impl::IsImmediateContextGateEnabled() const
 {
+	// 연결된 D3D 엔진의 immediate context 접근 동기화 활성 여부를 확인한다.
 	return m_D3D11Engine && m_D3D11Engine->IsImmediateContextGateEnabled();
 }
 
 std::uint32_t D3D11DuplicateEngine_Impl::GetOutputCount() const
 {
+	// 캡처 장치의 어댑터에 연결된 출력 개수를 조회한다.
 	Microsoft::WRL::ComPtr<IDXGIAdapter> adapter;
 
 	if (FAILED(GetDeviceAdapter(m_D3D11Engine, adapter.GetAddressOf())))
@@ -286,6 +301,7 @@ std::uint32_t D3D11DuplicateEngine_Impl::GetOutputCount() const
 
 std::uint32_t D3D11DuplicateEngine_Impl::GetOutputWidth() const noexcept
 {
+	// 초기화된 복제 출력의 가로 해상도를 반환한다.
 	if (!m_D3D11Engine)
 	{
 		return 0;
@@ -301,6 +317,7 @@ std::uint32_t D3D11DuplicateEngine_Impl::GetOutputWidth() const noexcept
 
 std::uint32_t D3D11DuplicateEngine_Impl::GetOutputHeight() const noexcept
 {
+	// 초기화된 복제 출력의 세로 해상도를 반환한다.
 	if (!m_D3D11Engine)
 	{
 		return 0;
@@ -316,6 +333,7 @@ std::uint32_t D3D11DuplicateEngine_Impl::GetOutputHeight() const noexcept
 
 ID3D11Device1* D3D11DuplicateEngine_Impl::GetD3DDevice() const
 {
+	// 연결된 캡처 엔진의 D3D 장치 포인터를 소유권 이전 없이 반환한다.
 	if (!m_D3D11Engine)
 	{
 		return nullptr;
@@ -327,6 +345,7 @@ ID3D11Device1* D3D11DuplicateEngine_Impl::GetD3DDevice() const
 // 재시도를 위해 실패 경로에서도 획득한 리소스를 해제해야 한다.
 HRESULT D3D11DuplicateEngine_Impl::InitializeDuplication(std::uint32_t outputIndex)
 {
+	// 지정한 출력의 DXGI 데스크톱 복제 객체를 생성하고 출력 정보를 저장한다.
 	if (!m_D3D11Engine)
 	{
 		return E_FAIL;
@@ -380,6 +399,7 @@ HRESULT D3D11DuplicateEngine_Impl::InitializeDuplication(std::uint32_t outputInd
 
 bool D3D11DuplicateEngine_Impl::CreateFrameResources()
 {
+	// 복제 출력의 해상도에 맞춰 프레임 풀 리소스를 생성한다.
 	if (!m_D3D11Engine || !m_D3D11Engine->GetD3DDevice())
 	{
 		RecordError(E_POINTER);
@@ -404,6 +424,7 @@ bool D3D11DuplicateEngine_Impl::CreateFrameResources()
 
 void D3D11DuplicateEngine_Impl::DestroyFrameResources()
 {
+	// 프레임 풀 리소스를 해제하고 실패 시 오류를 기록한다.
 	const HRESULT hr = m_capturePool->DestroyResources();
 
 	if (FAILED(hr))
@@ -475,6 +496,7 @@ void D3D11DuplicateEngine_Impl::ProcessCaptureFrame()
 
 bool D3D11DuplicateEngine_Impl::AcquireNextDxgiFrame(UINT timeout_ms, CaptureFrameResult& outResult)
 {
+	// 제한 시간 동안 다음 DXGI 프레임을 획득하고 텍스처와 화면 갱신 여부를 반환한다.
 	if (!IsInitialized())
 	{
 		return false;
@@ -531,6 +553,7 @@ bool D3D11DuplicateEngine_Impl::AcquireNextDxgiFrame(UINT timeout_ms, CaptureFra
 
 HRESULT D3D11DuplicateEngine_Impl::ReleaseDxgiFrame()
 {
+	// 획득한 DXGI 프레임을 반납하고 캡처 텍스처 참조를 해제한다.
 	HRESULT result = S_OK;
 
 	if (m_deskDupl && m_frameAcquired)
@@ -554,6 +577,7 @@ HRESULT D3D11DuplicateEngine_Impl::ReleaseDxgiFrame()
 
 HRESULT D3D11DuplicateEngine_Impl::CopyCaptureTextureToPool(ID3D11Texture2D* capturedTexture)
 {
+	// 캡처 텍스처를 예약 슬롯에 복사하고 GPU 작업 완료 후 최신 프레임으로 발행한다.
 	if (!capturedTexture || !m_D3D11Engine)
 	{
 		return E_POINTER;
@@ -703,11 +727,13 @@ HRESULT D3D11DuplicateEngine_Impl::WaitForFrameSlotCopy(std::int32_t slotId)
 
 void D3D11DuplicateEngine_Impl::SetCaptureState(CaptureState state) noexcept
 {
+	// 현재 캡처 상태를 원자적으로 갱신한다.
 	m_captureState.store(state);
 }
 
 void D3D11DuplicateEngine_Impl::NotifyEvent(CaptureEventCode code, HRESULT hr)
 {
+	// 등록된 이벤트 콜백에 캡처 이벤트와 결과 코드를 전달한다.
 	const CaptureEventCallback callback = m_eventCallback;
 	void* const userData = m_eventUserData;
 
@@ -719,11 +745,13 @@ void D3D11DuplicateEngine_Impl::NotifyEvent(CaptureEventCode code, HRESULT hr)
 
 void D3D11DuplicateEngine_Impl::RecordError(HRESULT hr) noexcept
 {
+	// 마지막 캡처 오류 코드를 원자적으로 갱신한다.
 	m_lastError.store(hr);
 }
 
 void D3D11DuplicateEngine_Impl::EnterFaulted(CaptureEventCode code, HRESULT hr)
 {
+	// 획득 프레임을 반납하고 풀을 닫은 뒤 오류 상태로 전환하여 알린다.
 	ReleaseDxgiFrame();
 	m_capturePool->Close();
 
@@ -736,6 +764,7 @@ void D3D11DuplicateEngine_Impl::EnterFaulted(CaptureEventCode code, HRESULT hr)
 
 HRESULT D3D11DuplicateEngine_Impl::SleepUnlessStopping(std::uint32_t milliseconds) const noexcept
 {
+	// 지정 시간 동안 대기하되 캡처 스레드의 종료 요청이 오면 즉시 반환한다.
 	HANDLE stopEvent = m_duplicateThread ? m_duplicateThread->GetStopEvent() : nullptr;
 	if (!stopEvent)
 	{

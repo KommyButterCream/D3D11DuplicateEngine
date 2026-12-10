@@ -94,9 +94,18 @@ private:
     std::mutex m_mutex;
     std::condition_variable m_drained;
 
-    std::array<Slot, SlotCount> m_slots = {};             // 사용 상태
-    std::array<LeaseRecord, MaxLeases> m_leases = {};     // Lease 리스트, 최대 MaxLeases 대여 가능
-    std::array<CapturedFrameSlot, SlotCount> m_resources; // GPU 리소스
+    // 리소스는 별도로 보관, 사용 상태 정보만 관리
+    std::array<Slot, SlotCount> m_slots = {};  
+
+    // 개별 발급 내역(LeaseRecord)을 보관해서 잘못된 반납이 참조 수를 감소시키는 것을 방지
+    // 슬롯 수량 보다 많은 이유는 같은 프레임을 여러 번 획득할 수 있기 때문
+    // 같은 리소스에 대해 화면 표시, 영상 처리, 저장 작업 등을 수행될 것을 고려.
+    // 각 FrameLease 는 별도로 관리하기 위해 수량을 넉넉히 사용.
+    // 소비자가 반환을 할 때 까지 리소스의 수명을 유지시키기 위해 사용.
+    std::array<LeaseRecord, MaxLeases> m_leases = {};     
+
+    // Texture, Keyed Mutex, CompletionEvent 등 리소스 관리 
+    std::array<CapturedFrameSlot, SlotCount> m_resources; 
 
     std::size_t m_leaseCount = 0;
     std::uint64_t m_generation = 0;

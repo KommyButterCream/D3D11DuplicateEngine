@@ -45,10 +45,10 @@ private:
         std::uint64_t generation,
         std::uint64_t leaseId) noexcept;
 
-    CaptureFramePool* m_pool = nullptr;
-    ID3D11Texture2D* m_texture = nullptr;
-    std::int32_t m_slotId = -1;
-    std::uint64_t m_frameId = 0;
-    std::uint64_t m_generation = 0;
-    std::uint64_t m_leaseId = 0;
+    CaptureFramePool* m_pool = nullptr;     // 사용권을 반납할 풀
+    ID3D11Texture2D* m_texture = nullptr;   // 사용할 텍스처
+    std::int32_t m_slotId = -1;             // 텍스처가 들어 있는 슬롯 번호
+    std::uint64_t m_frameId = 0;            // 어떤 발행 프레임인지 나타내는 번호
+    std::uint64_t m_generation = 0;         // 풀이 몇 번째 실행 회차인지 나타내는 값
+    std::uint64_t m_leaseId = 0;            // 이번 사용권을 구별하는 고유 번호
 };
