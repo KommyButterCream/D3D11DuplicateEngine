@@ -6,6 +6,22 @@
 #include <cstdint> // for std::int32_t, std::uint64_t
 #include <utility> // for std::exchange
 
+FrameLease::FrameLease(
+    CaptureFramePool& pool, 
+    ID3D11Texture2D* texture,
+    std::int32_t slotId, 
+    std::uint64_t frameId,
+    std::uint64_t generation,
+    std::uint64_t leaseId) noexcept
+    : m_pool(&pool)
+    , m_texture(texture)
+    , m_slotId(slotId)
+    , m_frameId(frameId)
+    , m_generation(generation)
+    , m_leaseId(leaseId)
+{
+}
+
 FrameLease::~FrameLease() noexcept
 {
     Reset();
@@ -13,12 +29,14 @@ FrameLease::~FrameLease() noexcept
 
 FrameLease::FrameLease(FrameLease&& other) noexcept
     : m_pool(std::exchange(other.m_pool, nullptr))
-    , m_handle(std::exchange(other.m_handle, CapturedFrameHandle{}
-
-))
+    , m_texture(std::exchange(other.m_texture, nullptr))
+    , m_slotId(std::exchange(other.m_slotId, -1))
+    , m_frameId(std::exchange(other.m_frameId, 0))
+    , m_generation(std::exchange(other.m_generation, 0))
+    , m_leaseId(std::exchange(other.m_leaseId, 0))
 {
-
 }
+
 FrameLease& FrameLease::operator=(FrameLease&& other) noexcept
 {
     if (this == &other)
@@ -30,59 +48,56 @@ FrameLease& FrameLease::operator=(FrameLease&& other) noexcept
     Reset();
 
     m_pool = std::exchange(other.m_pool, nullptr);
-    m_handle = std::exchange(other.m_handle, CapturedFrameHandle{});
+    m_texture = std::exchange(other.m_texture, nullptr);
+    m_slotId = std::exchange(other.m_slotId, -1);
+    m_frameId = std::exchange(other.m_frameId, 0);
+    m_generation = std::exchange(other.m_generation, 0);
+    m_leaseId = std::exchange(other.m_leaseId, 0);
 
     return *this;
 }
 
 FrameLease::operator bool() const noexcept
 {
-    return m_pool != nullptr &&
-        m_handle.texture != nullptr &&
-        m_handle.leaseId != 0;
+    return m_pool != nullptr && m_texture != nullptr && m_leaseId != 0;
 }
 
 ID3D11Texture2D* FrameLease::GetTexture() const noexcept
 {
-    return m_handle.texture;
+    return m_texture;
 }
 
 std::int32_t FrameLease::GetSlotId() const noexcept
 {
-    return m_handle.slotId;
+    return m_slotId;
 }
 
 std::uint64_t FrameLease::GetFrameId() const noexcept
 {
-    return m_handle.frameId;
+    return m_frameId;
 }
 
 std::uint64_t FrameLease::GetGeneration() const noexcept
 {
-    return m_handle.generation;
+    return m_generation;
 }
 
 void FrameLease::Reset() noexcept
 {
-    // 객체를 먼저 비워 반복 호출 시 같은 사용권을 반납하지 않게 한다.
+    // 먼저 소유권을 분리해 같은 사용권을 중복 반납하지 않는다.
     CaptureFramePool* pool = std::exchange(m_pool, nullptr);
-    CapturedFrameHandle handle = std::exchange(m_handle, CapturedFrameHandle{});
 
-    if (!pool)
+    if (pool)
     {
-        return;
+        const bool released = pool->ReleaseLease(*this);
+        // 반납 실패는 수명 또는 소유권 규칙 위반이다.
+        assert(released);
+        (void)released;
     }
 
-    const bool released = pool->ReleaseFrame(handle);
-
-    // 내부에서 발급한 사용권의 반납 실패는 수명 또는 소유권 규칙 위반이다.
-    assert(released);
-    (void)released;
-}
-
-FrameLease::FrameLease(CaptureFramePool& pool, CapturedFrameHandle handle) noexcept
-    : m_pool(&pool)
-    , m_handle(handle)
-{
-
+    m_texture = nullptr;
+    m_slotId = -1;
+    m_frameId = 0;
+    m_generation = 0;
+    m_leaseId = 0;
 }

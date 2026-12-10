@@ -54,7 +54,7 @@ void D3D11DuplicateEngine::SetCaptureEventCallback(CaptureEventCallback funcCall
 
 FrameLease D3D11DuplicateEngine::AcquireLatestFrame()
 {
-    return m_impl->AcquireLatestFrame();
+    return m_impl->AcquirePublishedFrame();
 }
 
 HRESULT D3D11DuplicateEngine::GetLastCaptureError() const noexcept

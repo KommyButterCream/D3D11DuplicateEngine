@@ -122,7 +122,7 @@ void D3D11DuplicateEngine_Impl::Shutdown()
 	m_capturePool->Drain();
 
 	// duplication 해제 전에 획득한 프레임을 반환한다.
-	ReleaseFrame();
+	ReleaseDxgiFrame();
 
 	DestroyFrameResources();
 
@@ -231,9 +231,9 @@ void D3D11DuplicateEngine_Impl::SetCaptureEventCallback(CaptureEventCallback fun
 	m_eventCallback = funcCallback;
 }
 
-FrameLease D3D11DuplicateEngine_Impl::AcquireLatestFrame()
+FrameLease D3D11DuplicateEngine_Impl::AcquirePublishedFrame()
 {
-	return m_capturePool->AcquireLease();
+	return m_capturePool->AcquireLatestLease();
 }
 
 HRESULT D3D11DuplicateEngine_Impl::GetLastCaptureError() const noexcept
@@ -423,7 +423,7 @@ void D3D11DuplicateEngine_Impl::ProcessCaptureFrame()
 	CaptureFrameResult captureFrame = {};
 
 	// 데스크톱 프레임 획득
-	if (!AcquireFrame(kAcquireTimeout_ms, captureFrame))
+	if (!AcquireNextDxgiFrame(kAcquireTimeout_ms, captureFrame))
 	{
 		return;
 	}
@@ -438,7 +438,7 @@ void D3D11DuplicateEngine_Impl::ProcessCaptureFrame()
 	// 변경 없는 프레임은 발행하지 않지만 DXGI 획득 프레임은 반납한다.
 	if (!captureFrame.desktopUpdated)
 	{
-		const HRESULT hr = ReleaseFrame();
+		const HRESULT hr = ReleaseDxgiFrame();
 
 		if (FAILED(hr))
 		{
@@ -452,7 +452,7 @@ void D3D11DuplicateEngine_Impl::ProcessCaptureFrame()
 	const HRESULT publishResult = CopyCaptureTextureToPool(captureFrame.texture);
 
 	// 반납 실패 시에도 COM 참조를 정리하고 콜백 대신 오류를 통지한다.
-	const HRESULT releaseResult = ReleaseFrame();
+	const HRESULT releaseResult = ReleaseDxgiFrame();
 
 	// 복사와 반납이 모두 실패하면 먼저 발생한 복사 오류를 보존한다.
 	if (FAILED(publishResult))
@@ -473,7 +473,7 @@ void D3D11DuplicateEngine_Impl::ProcessCaptureFrame()
 	}
 }
 
-bool D3D11DuplicateEngine_Impl::AcquireFrame(UINT timeout_ms, CaptureFrameResult& outResult)
+bool D3D11DuplicateEngine_Impl::AcquireNextDxgiFrame(UINT timeout_ms, CaptureFrameResult& outResult)
 {
 	if (!IsInitialized())
 	{
@@ -529,7 +529,7 @@ bool D3D11DuplicateEngine_Impl::AcquireFrame(UINT timeout_ms, CaptureFrameResult
 	return true;
 }
 
-HRESULT D3D11DuplicateEngine_Impl::ReleaseFrame()
+HRESULT D3D11DuplicateEngine_Impl::ReleaseDxgiFrame()
 {
 	HRESULT result = S_OK;
 
@@ -537,6 +537,7 @@ HRESULT D3D11DuplicateEngine_Impl::ReleaseFrame()
 	{
 		// 다른 스레드의 immediate context 작업과 표면 반환 순서를 맞춘다.
 		D3D11ImmediateContextGuard contextGuard(m_D3D11Engine ? m_D3D11Engine->GetImmediateContextGate() : nullptr);
+		
 		result = m_deskDupl->ReleaseFrame();
 		m_frameAcquired = false;
 
@@ -592,7 +593,7 @@ HRESULT D3D11DuplicateEngine_Impl::CopyCaptureTextureToPool(ID3D11Texture2D* cap
 		}
 
 		// 예약 후 해당 슬롯의 Keyed mutex 획득 시도
-		const HRESULT hr = m_capturePool->AcquireSlotMutex(slotId, 1);
+		const HRESULT hr = m_capturePool->LockSlotTexture(slotId, 1);
 		if (hr == S_OK)
 		{
 			// Keyed mutex 획득 성공!
@@ -623,7 +624,7 @@ HRESULT D3D11DuplicateEngine_Impl::CopyCaptureTextureToPool(ID3D11Texture2D* cap
 		const HRESULT submitResult = m_capturePool->SubmitCopy(*context, slotId, *capturedTexture);
 
 		// 복사 작업 이후 획득한 Keyed mutex 반납
-		const HRESULT releaseResult = m_capturePool->ReleaseSlotMutex(slotId);
+		const HRESULT releaseResult = m_capturePool->UnlockSlotTexture(slotId);
 
 		copyResult = FAILED(submitResult) ? submitResult : releaseResult;
 	}
@@ -723,7 +724,7 @@ void D3D11DuplicateEngine_Impl::RecordError(HRESULT hr) noexcept
 
 void D3D11DuplicateEngine_Impl::EnterFaulted(CaptureEventCode code, HRESULT hr)
 {
-	ReleaseFrame();
+	ReleaseDxgiFrame();
 	m_capturePool->Close();
 
 	// 정리 중 발생한 오류보다 Faulted 전환을 일으킨 최초 오류를 보존한다.

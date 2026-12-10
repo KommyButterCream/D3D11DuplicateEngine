@@ -195,7 +195,7 @@ void CaptureFramePool::CancelReservation(std::int32_t index)
     m_slots[index].busy = false;
 }
 
-HRESULT CaptureFramePool::AcquireSlotMutex(std::int32_t slotId, DWORD timeoutMs)
+HRESULT CaptureFramePool::LockSlotTexture(std::int32_t slotId, DWORD timeoutMs)
 {
 	if (slotId < 0 || slotId >= static_cast<std::int32_t>(SlotCount))
 	{
@@ -232,7 +232,7 @@ HRESULT CaptureFramePool::SubmitCopy(ID3D11DeviceContext& context, std::int32_t 
 	return S_OK;
 }
 
-HRESULT CaptureFramePool::ReleaseSlotMutex(std::int32_t slotId)
+HRESULT CaptureFramePool::UnlockSlotTexture(std::int32_t slotId)
 {
 	if (slotId < 0 || slotId >= static_cast<std::int32_t>(SlotCount))
 	{
@@ -290,46 +290,34 @@ bool CaptureFramePool::Publish(std::int32_t index)
     return true;
 }
 
-FrameLease CaptureFramePool::AcquireLease()
+FrameLease CaptureFramePool::AcquireLatestLease()
 {
-	CapturedFrameHandle handle = AcquireFrame();
-	if (handle.leaseId == 0)
-	{
-		return {};
-	}
-
-	// 기존 사용권을 인계한다. 이 함수에서 별도로 반납하지 않는다.
-	return FrameLease(*this, handle);
-}
-
-CaptureFramePool::Lease CaptureFramePool::Acquire()
-{
-    // 소비자 사용권 획득
     std::lock_guard<std::mutex> lock(m_mutex);
     if (!m_open || m_latest < 0)
     {
         return {};
     }
 
-    for (Lease& entry : m_leases)
+    ID3D11Texture2D* texture = m_resources[m_latest].texture.Get();
+    if (!texture)
     {
-        // 0 이면 비어있는 칸이므로 비어있지 않은 칸은 건너띈다.
+        return {};
+    }
+
+    for (LeaseRecord& entry : m_leases)
+    {
         if (entry.leaseId != 0)
         {
             continue;
         }
 
-        // 비어있는(leaseId == 0) 칸을 찾았으면
-        // 최신 슬롯을 가르키는 새 Lease 등록.
+        // 기록과 텍스처 참조를 함께 확보한 뒤 RAII 객체에 인계한다.
         entry = { m_latest, m_slots[m_latest].frameId, m_generation, ++m_nextLeaseId };
-
-        // 해당 슬롯의 참조 회수와 leasecount 증가
-        // 사용중인 슬롯을 새로운 프레임으로 덮어쓰는것을 방지
         ++m_slots[m_latest].references;
         ++m_leaseCount;
-
-        // 사용권을 반환
-        return entry;
+        texture->AddRef();
+        return FrameLease(*this, texture, entry.slotId, entry.frameId,
+            entry.generation, entry.leaseId);
     }
 
     return {};
@@ -345,54 +333,39 @@ HANDLE CaptureFramePool::GetSharedHandle(std::size_t index) const noexcept
 	return m_resources[index].sharedHandle.Get();
 }
 
-CaptureFramePool::CapturedFrameHandle CaptureFramePool::AcquireFrame()
+bool CaptureFramePool::ReleaseLease(const FrameLease& lease)
 {
-	// 사용권 확보 후 텍스처 참조 회수를 올린 후 핸들 형태로 반환한다.
-	const Lease lease = Acquire();
-	if (lease.leaseId == 0)
-	{
-		return {};
-	}
+    std::lock_guard<std::mutex> lock(m_mutex);
+    if (lease.m_leaseId == 0 || lease.m_generation != m_generation)
+    {
+        return false;
+    }
 
-	ID3D11Texture2D* texture = m_resources[lease.slotId].texture.Get();
-	if (!texture)
-	{
-		Release(lease, [](std::int32_t) {return true; });
-		return {};
-	}
+    const LeaseRecord record = {
+        lease.m_slotId, lease.m_frameId, lease.m_generation, lease.m_leaseId
+    };
+    for (LeaseRecord& entry : m_leases)
+    {
+        if (!(entry == record))
+        {
+            continue;
+        }
 
-	texture->AddRef();
+        if (!lease.m_texture || lease.m_texture != m_resources[entry.slotId].texture.Get())
+        {
+            return false;
+        }
 
-	return { texture, lease.slotId, lease.frameId, lease.generation, lease.leaseId };
-}
+        // 텍스처 참조를 해제한 뒤 슬롯 재사용과 종료 대기를 허용한다.
+        lease.m_texture->Release();
+        --m_slots[entry.slotId].references;
+        entry = {};
+        if (--m_leaseCount == 0)
+        {
+            m_drained.notify_all();
+        }
+        return true;
+    }
 
-bool CaptureFramePool::ReleaseFrame(CapturedFrameHandle& handle)
-{
-	// 받은 핸들로부터 사용권 정보를 구성한 다음 Release 한다.
-	if (!handle.texture && handle.leaseId == 0)
-	{
-		handle = {};
-		return true;
-	}
-
-	// Handle 로부터 Lease 를 구성
-	const Lease lease = { handle.slotId, handle.frameId, handle.generation, handle.leaseId };
-
-	// 릴리즈 람다식 수행
-	const bool released = Release(lease, [this, &handle](std::int32_t slotId)
-		{
-			if (!handle.texture || handle.texture != m_resources[slotId].texture.Get())
-			{
-				return false;
-			}
-
-			// 핸들의 텍스처와 GPU 리소스에 등록된 텍스처가 동일한 경우에만 Release 한다.
-			handle.texture->Release();
-
-			return true;
-		});
-
-	handle = {};
-
-	return released;
+    return false;
 }

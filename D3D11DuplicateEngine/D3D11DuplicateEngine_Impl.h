@@ -33,7 +33,7 @@ public:
 
 	void SetCaptureEventCallback(CaptureEventCallback funcCallback, void* userData) noexcept;
 
-	[[nodiscard]] FrameLease AcquireLatestFrame();
+	[[nodiscard]] FrameLease AcquirePublishedFrame();
 
 	HRESULT GetLastCaptureError() const noexcept;
 
@@ -55,7 +55,7 @@ public:
 private:
 	friend class D3D11DuplicateThread;
 
-	// DXGI에서 빌린 캡처 결과다. 텍스처는 엔진의 ReleaseFrame까지 유효하다.
+	// DXGI에서 빌린 캡처 결과다. 텍스처는 엔진의 ReleaseDxgiFrame까지 유효하다.
 	struct CaptureFrameResult
 	{
 		ID3D11Texture2D* texture = nullptr;
@@ -71,8 +71,8 @@ private:
 	// 캡처 루프: 캡처 스레드 전용.
 	void ProcessCaptureFrame();
 
-	bool AcquireFrame(UINT timeout_ms, CaptureFrameResult& outResult);
-	HRESULT ReleaseFrame();
+	bool AcquireNextDxgiFrame(UINT timeout_ms, CaptureFrameResult& outResult);
+	HRESULT ReleaseDxgiFrame();
 
 	// GPU 복사가 완료된 슬롯만 발행한다. S_OK: 발행, S_FALSE: 미발행, 실패 HRESULT: 오류.
 	HRESULT CopyCaptureTextureToPool(

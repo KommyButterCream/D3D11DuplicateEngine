@@ -37,19 +37,18 @@ public:
 private:
     friend class CaptureFramePool;
 
-    // 풀과 사용권 객체 사이에서만 전달하는 반납 정보다.
-    struct CapturedFrameHandle
-    {
-        ID3D11Texture2D* texture = nullptr;
-        std::int32_t slotId = -1;
-        std::uint64_t frameId = 0;
-        std::uint64_t generation = 0;
-        std::uint64_t leaseId = 0;
-    };
-
-    // 풀이 발급한 사용권을 인계받는다. 새 사용권을 추가하지 않는다.
-    FrameLease(CaptureFramePool& pool, CapturedFrameHandle handle) noexcept;
+    // 풀이 확보한 텍스처 참조와 사용권을 인계받는다.
+    FrameLease(CaptureFramePool& pool,
+        ID3D11Texture2D* texture,
+        std::int32_t slotId, 
+        std::uint64_t frameId,
+        std::uint64_t generation,
+        std::uint64_t leaseId) noexcept;
 
     CaptureFramePool* m_pool = nullptr;
-    CapturedFrameHandle m_handle = {};
+    ID3D11Texture2D* m_texture = nullptr;
+    std::int32_t m_slotId = -1;
+    std::uint64_t m_frameId = 0;
+    std::uint64_t m_generation = 0;
+    std::uint64_t m_leaseId = 0;
 };
