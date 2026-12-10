@@ -6,8 +6,6 @@
 #include <cstdint> // for std::int32_t
 #include <utility> // for std::move
 
-using Microsoft::WRL::ComPtr;
-
 HRESULT CaptureFramePool::CreateResources(ID3D11Device& device, UINT width, UINT height)
 {
 	// 슬롯별 공유 텍스처와 GPU 동기화 리소스를 생성한다.
@@ -47,7 +45,7 @@ HRESULT CaptureFramePool::CreateResources(ID3D11Device& device, UINT width, UINT
 			return hr;
 		}
 
-		ComPtr<IDXGIResource1> dxgiResource;
+		Microsoft::WRL::ComPtr<IDXGIResource1> dxgiResource;
 		hr = frameSlot.texture->QueryInterface(IID_PPV_ARGS(dxgiResource.GetAddressOf()));
 		if (FAILED(hr) || !dxgiResource)
 		{
