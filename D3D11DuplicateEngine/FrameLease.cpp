@@ -2,6 +2,7 @@
 #include "FrameLease.h"
 #include "CaptureFramePool.h"
 
+#include <cstdio> // for std::fprintf, stderr
 #include <cassert> // for assert
 #include <cstdint> // for std::int32_t, std::uint64_t
 #include <utility> // for std::exchange
@@ -91,8 +92,15 @@ void FrameLease::Reset() noexcept
     {
         const bool released = pool->ReleaseLease(*this);
         // 반납 실패는 수명 또는 소유권 규칙 위반이다.
-        assert(released);
-        (void)released;
+        if (!released)
+        {
+            pool->Close();
+            std::fprintf(stderr, "CaptureFramePool::ReleaseLease failed: generation=%llu slot=%d frame=%llu lease=%llu\n",
+                static_cast<unsigned long long>(m_generation), m_slotId,
+                static_cast<unsigned long long>(m_frameId), static_cast<unsigned long long>(m_leaseId));
+            ::OutputDebugStringW(L"CaptureFramePool::ReleaseLease failed. Capture pool closed.\n");
+            assert(released);
+        }
     }
 
     m_texture = nullptr;
