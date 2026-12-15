@@ -22,7 +22,7 @@
     <ClCompile Include="CaptureFramePool.cpp" />
     <ClCompile Include="D3D11DuplicateEngine.cpp" />
     <ClCompile Include="D3D11DuplicateEngine_Impl.cpp" />
-    <ClCompile Include="D3D11DuplicateThread.cpp" />
+    <ClCompile Include="DuplicateThread.cpp" />
     <ClCompile Include="FrameLease.cpp" />
     <ClCompile Include="pch.cpp">
       <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">Create</PrecompiledHeader>
@@ -34,7 +34,7 @@
     <ClInclude Include="CaptureFramePool.h" />
     <ClInclude Include="D3D11DuplicateEngine.h" />
     <ClInclude Include="D3D11DuplicateEngine_Impl.h" />
-    <ClInclude Include="D3D11DuplicateThread.h" />
+    <ClInclude Include="DuplicateThread.h" />
     <ClInclude Include="FrameLease.h" />
     <ClInclude Include="pch.h" />
   </ItemGroup>

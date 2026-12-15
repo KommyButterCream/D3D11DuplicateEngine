@@ -1,16 +1,19 @@
 #pragma once
 
+#include <d3d11_3.h>
 #include <wrl/client.h>
+#include <wrl/wrappers/corewrappers.h>
 
+#include <stop_token> // for std::stop_token
 #include <memory> // for std::unique_ptr
 #include <atomic> // for std::atomic
 #include <cstdint> // for std::int32_t, std::uint32_t, std::uint64_t
 
 #include "D3D11DuplicateEngine.h"
+#include "DuplicateThread.h"
 
 class CaptureFramePool;
 class D3D11RenderEngine;
-class D3D11DuplicateThread;
 
 class D3D11DuplicateEngine_Impl
 {
@@ -53,7 +56,7 @@ public:
 	ID3D11Device1* GetD3DDevice() const;
 
 private:
-	friend class D3D11DuplicateThread;
+	friend class DuplicateThread;
 
 	// DXGI에서 빌린 캡처 결과다. 텍스처는 엔진의 ReleaseDxgiFrame까지 유효하다.
 	struct CaptureFrameResult
@@ -69,17 +72,16 @@ private:
 	void DestroyFrameResources();
 
 	// 캡처 루프: 캡처 스레드 전용.
-	void ProcessCaptureFrame();
+	void ProcessCaptureFrame(const std::stop_token& stopToken);
 
 	bool AcquireNextDxgiFrame(UINT timeout_ms, CaptureFrameResult& outResult);
 	HRESULT ReleaseDxgiFrame();
 
 	// GPU 복사가 완료된 슬롯만 발행한다. S_OK: 발행, S_FALSE: 미발행, 실패 HRESULT: 오류.
-	HRESULT CopyCaptureTextureToPool(
-		ID3D11Texture2D* capturedTexture);
+	HRESULT CopyCaptureTextureToPool(ID3D11Texture2D* capturedTexture, const std::stop_token& stopToken);
 
-	// S_OK: 복사 완료, S_FALSE: 정지 요청, 실패 HRESULT: GPU 오류 또는 시간 초과.
-	HRESULT WaitForFrameSlotCopy(std::int32_t slotId);
+	// S_OK는 복사 완료, S_FALSE는 종료 요청, 실패 HRESULT는 대기 또는 장치 오류다.
+	HRESULT WaitForFrameSlotCopy() const noexcept;
 
 	// 상태 / 이벤트 / 오류 기록
 	void SetCaptureState(CaptureState state) noexcept;
@@ -87,9 +89,6 @@ private:
 	void RecordError(HRESULT hr) noexcept;
 
 	void EnterFaulted(HRESULT hr);
-
-	// S_OK: 대기 완료, S_FALSE: 정지 요청, 실패 HRESULT: 대기 오류. 캡처 스레드 전용.
-	HRESULT SleepUnlessStopping(std::uint32_t milliseconds) const noexcept;
 
 private:
 	// 초기화 시 설정
@@ -104,6 +103,14 @@ private:
 	// D3D / DXGI 리소스
 	// 호스트 소유 엔진을 빌려 사용한다. 여기서 삭제하지 않는다.
 	D3D11RenderEngine* m_D3D11Engine = nullptr;
+
+	// GPU 작업 제출 및 완료 통지에 사용하는 Immediate Context 확장 인터페이스
+	Microsoft::WRL::ComPtr<ID3D11DeviceContext3> m_copyContext;
+
+	using EventHandle = Microsoft::WRL::Wrappers::HandleT<Microsoft::WRL::Wrappers::HandleTraits::HANDLENullTraits>;
+
+	// 하나의 GPU 복사 작업이 완료될 때까지 기다리는 자동 리셋 이벤트
+	EventHandle m_copyCompletedEvent;
 
 	Microsoft::WRL::ComPtr<IDXGIOutput1> m_dxgiOutput;
 	Microsoft::WRL::ComPtr<IDXGIOutputDuplication> m_deskDupl;
@@ -123,7 +130,7 @@ private:
 	bool m_frameAcquired = false;
 
 	// 캡처 스레드 / 콜백
-	std::unique_ptr<D3D11DuplicateThread> m_duplicateThread;
+	DuplicateThread m_duplicateThread;
 
 	FrameCallback m_frameCallback = nullptr;
 	void* m_userData = nullptr;

@@ -68,17 +68,6 @@ HRESULT CaptureFramePool::CreateResources(ID3D11Device& device, UINT width, UINT
 		{
 			return FAILED(hr) ? hr : E_POINTER;
 		}
-
-		// 생산자가 발행 전에 GPU 복사 완료를 확인한다.
-		{
-			D3D11_QUERY_DESC queryDesc = {};
-			queryDesc.Query = D3D11_QUERY_EVENT;
-			hr = device.CreateQuery(&queryDesc, frameSlot.copyDoneQuery.ReleaseAndGetAddressOf());
-			if (FAILED(hr))
-			{
-				return hr;
-			}
-		}
 	}
 
 	m_resources = std::move(resources);
@@ -97,7 +86,6 @@ HRESULT CaptureFramePool::DestroyResources()
 
 	for (CapturedFrameSlot& frameSlot : m_resources)
 	{
-		frameSlot.copyDoneQuery.Reset();
 		frameSlot.keyedMutex.Reset();
 		frameSlot.texture.Reset();
 		frameSlot.sharedHandle.Close();
@@ -214,24 +202,22 @@ HRESULT CaptureFramePool::LockSlotTexture(std::int32_t slotId, DWORD timeoutMs)
 
 HRESULT CaptureFramePool::SubmitCopy(ID3D11DeviceContext& context, std::int32_t slotId, ID3D11Texture2D& source)
 {
-	// 원본 텍스처의 슬롯 복사와 완료 확인 쿼리를 GPU에 제출한다.
-	if (slotId < 0 || slotId >= static_cast<std::int32_t>(SlotCount))
-	{
-		return E_INVALIDARG;
-	}
+    // 예약 슬롯의 공유 텍스처에 원본 텍스처 복사 명령을 기록한다.
+    if (slotId < 0 || slotId >= static_cast<std::int32_t>(SlotCount))
+    {
+        return E_INVALIDARG;
+    }
 
-	CapturedFrameSlot& slot = m_resources[slotId];
-	if (!slot.texture || !slot.copyDoneQuery)
-	{
-		return E_POINTER;
-	}
+    CapturedFrameSlot& slot = m_resources[slotId];
 
-	context.CopyResource(slot.texture.Get(), &source);
-	context.End(slot.copyDoneQuery.Get());
+    if (!slot.texture)
+    {
+        return E_POINTER;
+    }
 
-	context.Flush();
+    context.CopyResource(slot.texture.Get(), &source);
 
-	return S_OK;
+    return S_OK;
 }
 
 HRESULT CaptureFramePool::UnlockSlotTexture(std::int32_t slotId)
@@ -249,23 +235,6 @@ HRESULT CaptureFramePool::UnlockSlotTexture(std::int32_t slotId)
 	}
 
 	return mutex->ReleaseSync(FRAME_POOL_MUTEX_KEY);
-}
-
-HRESULT CaptureFramePool::CheckCopyCompleted(ID3D11DeviceContext& context, std::int32_t slotId)
-{
-	// 슬롯에 제출한 GPU 복사 작업의 완료 여부를 조회한다.
-	if (slotId < 0 || slotId >= static_cast<std::int32_t>(SlotCount))
-	{
-		return E_INVALIDARG;
-	}
-
-	ID3D11Query* query = m_resources[slotId].copyDoneQuery.Get();
-	if (!query)
-	{
-		return E_POINTER;
-	}
-
-	return context.GetData(query, nullptr, 0, D3D11_ASYNC_GETDATA_DONOTFLUSH);
 }
 
 bool CaptureFramePool::Publish(std::int32_t index)

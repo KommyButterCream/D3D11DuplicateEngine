@@ -40,13 +40,12 @@ public:
     void Close();
     void Drain();
 
-    // 생산자: 예약, GPU 복사, 완료 확인, 발행
+    // 생산자: 슬롯 예약, 복사 명령 기록, 프레임 발행
     std::int32_t Reserve();
     void CancelReservation(std::int32_t index);
     HRESULT LockSlotTexture(std::int32_t slotId, DWORD timeoutMs);
     HRESULT SubmitCopy(ID3D11DeviceContext& context, std::int32_t slotId, ID3D11Texture2D& source);
     HRESULT UnlockSlotTexture(std::int32_t slotId);
-    HRESULT CheckCopyCompleted(ID3D11DeviceContext& context, std::int32_t slotId);
     bool Publish(std::int32_t index);
 
     // 발행된 최신 프레임의 사용권을 확보한다. 실패하면 빈 객체를 반환한다.
@@ -78,7 +77,6 @@ private:
 
         Microsoft::WRL::ComPtr<ID3D11Texture2D> texture;    // 캡처 화면이 복사될 텍스처
         Microsoft::WRL::ComPtr<IDXGIKeyedMutex> keyedMutex; // 서로 다른 device의 해당 리소스 접근 동기화
-        Microsoft::WRL::ComPtr<ID3D11Query> copyDoneQuery;  // 생산자가 제출한 GPU 복사 완료를 확인
     };
 
     struct Slot

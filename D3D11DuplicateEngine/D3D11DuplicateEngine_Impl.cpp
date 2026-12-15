@@ -1,19 +1,20 @@
 #include "pch.h"
 #include "D3D11DuplicateEngine_Impl.h"
-#include "D3D11DuplicateThread.h"
 #include "CaptureFramePool.h"
 
 #include "../../../Module/D3D11Engine/Core/D3D11RenderEngine.h"
 
 #include <wrl/client.h>
 
+#include <chrono> // for std::chrono::steady_clock, std::chrono::milliseconds
+#include <stop_token> // for std::stop_token
 #include <memory> // for std::make_unique
 #include <cstdint> // for std::int32_t, std::uint32_t, std::uint64_t
 
 namespace
 {
-	constexpr UINT kAcquireTimeout_ms = 500;
-	constexpr ULONGLONG kCopyTimeout_ms = 100;
+	constexpr UINT kAcquireTimeout_ms = 8;
+	constexpr DWORD kCopyTimeout_ms = 100;
 
 	HRESULT GetDeviceAdapter(D3D11RenderEngine* engine, IDXGIAdapter** adapter)
 	{
@@ -45,6 +46,7 @@ namespace
 
 D3D11DuplicateEngine_Impl::D3D11DuplicateEngine_Impl()
 	: m_capturePool(std::make_unique<CaptureFramePool>())
+	, m_duplicateThread(*this)
 {
 	// 캡처 프레임과 소비자 사용권을 관리할 풀을 준비한다.
 }
@@ -150,12 +152,11 @@ bool D3D11DuplicateEngine_Impl::StartThread()
 {
 	// 초기화된 엔진의 캡처 스레드를 생성하고 실행 상태로 전환한다.
 	if (!IsInitialized() || m_startConsumed ||
-		GetCaptureState() != CaptureState::Idle || m_duplicateThread)
+		GetCaptureState() != CaptureState::Idle || m_duplicateThread.IsJoinable())
 	{
 		return false;
 	}
 
-	m_duplicateThread = std::make_unique<D3D11DuplicateThread>(this);
 	m_startConsumed = true;
 
 	RecordError(S_OK);
@@ -163,10 +164,8 @@ bool D3D11DuplicateEngine_Impl::StartThread()
 	// 시작 직후 워커가 기록한 Faulted를 덮어쓰지 않도록 먼저 설정한다.
 	SetCaptureState(CaptureState::Running);
 
-	if (!m_duplicateThread->Start())
+	if (!m_duplicateThread.Start())
 	{
-		// ThreadBase의 시작 실패 시에는 실행 중인 워커가 없다.
-		m_duplicateThread.reset();
 		m_startConsumed = false;
 		SetCaptureState(CaptureState::Idle);
 		RecordError(E_FAIL);
@@ -184,12 +183,7 @@ void D3D11DuplicateEngine_Impl::StopThread()
 	m_capturePool->Close();
 	m_startConsumed = true;
 
-	if (m_duplicateThread)
-	{
-		// 종료를 기다린 뒤 이벤트와 스레드 객체를 해제한다.
-		m_duplicateThread->Stop();
-		m_duplicateThread.reset();
-	}
+	m_duplicateThread.Stop();
 
 	if (GetCaptureState() != CaptureState::Faulted)
 	{
@@ -217,7 +211,7 @@ HANDLE D3D11DuplicateEngine_Impl::GetFramePoolSharedHandle(std::uint32_t slot) c
 void D3D11DuplicateEngine_Impl::SetFrameCaptureCallback(FrameCallback funcCallback, void* userData) noexcept
 {
 	// 캡처 스레드 생성 전에 프레임 발행 알림 콜백과 사용자 데이터를 등록한다.
-	if (m_duplicateThread)
+	if (m_duplicateThread.IsJoinable())
 	{
 		RecordError(DXGI_ERROR_INVALID_CALL);
 		return;
@@ -230,7 +224,7 @@ void D3D11DuplicateEngine_Impl::SetFrameCaptureCallback(FrameCallback funcCallba
 void D3D11DuplicateEngine_Impl::SetCaptureEventCallback(CaptureEventCallback funcCallback, void* userData) noexcept
 {
 	// 캡처 스레드 생성 전에 상태 이벤트 콜백과 사용자 데이터를 등록한다.
-	if (m_duplicateThread)
+	if (m_duplicateThread.IsJoinable())
 	{
 		RecordError(DXGI_ERROR_INVALID_CALL);
 		return;
@@ -399,15 +393,44 @@ HRESULT D3D11DuplicateEngine_Impl::InitializeDuplication(std::uint32_t outputInd
 
 bool D3D11DuplicateEngine_Impl::CreateFrameResources()
 {
-	// 복제 출력의 해상도에 맞춰 프레임 풀 리소스를 생성한다.
-	if (!m_D3D11Engine || !m_D3D11Engine->GetD3DDevice())
+	// GPU 복사에 필요한 인터페이스와 완료 이벤트, 공유 프레임 풀을 준비한다.
+	if (!m_D3D11Engine ||
+		!m_D3D11Engine->GetD3DDevice() ||
+		!m_D3D11Engine->GetD3DDeviceContext())
 	{
 		RecordError(E_POINTER);
+		return false;
+	}
+
+	ID3D11DeviceContext* context = m_D3D11Engine->GetD3DDeviceContext();
+
+	// 기존 Immediate Context에서 Flush1을 지원하는 인터페이스를 확보한다.
+	HRESULT hr = context->QueryInterface(IID_PPV_ARGS(m_copyContext.ReleaseAndGetAddressOf()));
+
+	if (FAILED(hr))
+	{
+		RecordError(hr);
+		return false;
+	}
+
+	// GPU 복사 완료 신호를 한 번 소비하면 자동으로 초기화한다.
+	HANDLE eventHandle = ::CreateEventW(nullptr, FALSE, FALSE, nullptr);
+
+	if (!eventHandle)
+	{
+		const DWORD error = ::GetLastError();
+
+		RecordError(
+			error != ERROR_SUCCESS
+			? HRESULT_FROM_WIN32(error)
+			: E_FAIL);
 
 		return false;
 	}
 
-	const HRESULT hr = m_capturePool->CreateResources(
+	m_copyCompletedEvent.Attach(eventHandle);
+
+	hr = m_capturePool->CreateResources(
 		*m_D3D11Engine->GetD3DDevice(),
 		m_duplDesc.ModeDesc.Width,
 		m_duplDesc.ModeDesc.Height);
@@ -415,7 +438,6 @@ bool D3D11DuplicateEngine_Impl::CreateFrameResources()
 	if (FAILED(hr))
 	{
 		RecordError(hr);
-
 		return false;
 	}
 
@@ -424,8 +446,11 @@ bool D3D11DuplicateEngine_Impl::CreateFrameResources()
 
 void D3D11DuplicateEngine_Impl::DestroyFrameResources()
 {
-	// 프레임 풀 리소스를 해제하고 실패 시 오류를 기록한다.
+	// 캡처 스레드 종료 후 공유 프레임 풀과 GPU 복사 리소스를 해제한다.
 	const HRESULT hr = m_capturePool->DestroyResources();
+
+	m_copyContext.Reset();
+	m_copyCompletedEvent.Close();
 
 	if (FAILED(hr))
 	{
@@ -433,10 +458,10 @@ void D3D11DuplicateEngine_Impl::DestroyFrameResources()
 	}
 }
 
-void D3D11DuplicateEngine_Impl::ProcessCaptureFrame()
+void D3D11DuplicateEngine_Impl::ProcessCaptureFrame(const std::stop_token& stopToken)
 {
-	// 프레임 획득 후 프레임 풀에 텍스처를 복사하고 슬롯 정보를 업데이트 한다.
-	if (GetCaptureState() != CaptureState::Running)
+	// 화면 변경을 공유 풀에 발행하고 DXGI 프레임을 반납한 뒤 콜백을 호출한다.
+	if (stopToken.stop_requested() || GetCaptureState() != CaptureState::Running)
 	{
 		return;
 	}
@@ -469,8 +494,8 @@ void D3D11DuplicateEngine_Impl::ProcessCaptureFrame()
 		return;
 	}
 
-	// 캡쳐 프레임을 슬롯을 하나 할당받아 풀에 저장한다.
-	const HRESULT publishResult = CopyCaptureTextureToPool(captureFrame.texture);
+	// 캡처 프레임을 예약한 슬롯에 복사한다.
+	const HRESULT publishResult = CopyCaptureTextureToPool(captureFrame.texture, stopToken);
 
 	// 반납 실패 시에도 COM 참조를 정리하고 콜백 대신 오류를 통지한다.
 	const HRESULT releaseResult = ReleaseDxgiFrame();
@@ -568,154 +593,146 @@ HRESULT D3D11DuplicateEngine_Impl::ReleaseDxgiFrame()
 	return result;
 }
 
-HRESULT D3D11DuplicateEngine_Impl::CopyCaptureTextureToPool(ID3D11Texture2D* capturedTexture)
+HRESULT D3D11DuplicateEngine_Impl::CopyCaptureTextureToPool(ID3D11Texture2D* capturedTexture, const std::stop_token& stopToken)
 {
-	// 캡처 텍스처를 예약 슬롯에 복사하고 GPU 작업 완료 후 최신 프레임으로 발행한다.
-	if (!capturedTexture || !m_D3D11Engine)
+	// GPU 복사 완료가 확인된 슬롯만 소비자에게 공개한다.
+	using Clock = std::chrono::steady_clock;
+
+	if (!capturedTexture || !m_D3D11Engine || !m_copyContext)
 	{
 		return E_POINTER;
 	}
 
-	const HRESULT initialStopResult = SleepUnlessStopping(0);
-	if (initialStopResult != S_OK)
+	if (!m_copyCompletedEvent.IsValid())
 	{
-		return initialStopResult;
+		return E_HANDLE;
 	}
 
-	// 풀에서 사용 가능한 슬롯을 하나 예약한다.
+	if (stopToken.stop_requested())
+	{
+		return S_FALSE;
+	}
+
 	const std::int32_t slotId = m_capturePool->Reserve();
 	if (slotId < 0)
 	{
 		return S_FALSE;
 	}
 
-	ID3D11DeviceContext* context = m_D3D11Engine->GetD3DDeviceContext();
-	if (!context)
-	{
-		// GPU 작업 제출 전이므로 예약을 되돌린다.
-		m_capturePool->CancelReservation(slotId);
-		return E_POINTER;
-	}
-
-	// 다른 device의 사용 종료를 기다리는 동안 context gate는 잡지 않는다.
-	// 각 시도는 짧게 제한하고 전체 대기 시간과 정지 요청도 확인한다.
-	const ULONGLONG acquireStarted = ::GetTickCount64();
+	// 다른 장치의 사용이 끝날 때까지 기다리는 동안에는 ContextGate를 잡지 않는다.
+	// 슬롯 획득
+	const auto deadline = Clock::now() + std::chrono::milliseconds(FRAME_POOL_MUTEX_TIMEOUT_MS);
 	for (;;)
 	{
-		const HRESULT stopResult = SleepUnlessStopping(0);
-		if (stopResult != S_OK)
+		if (stopToken.stop_requested())
 		{
 			m_capturePool->CancelReservation(slotId);
-			return stopResult;
+
+			return S_FALSE;
 		}
 
-		// 예약 후 해당 슬롯의 Keyed mutex 획득 시도
 		const HRESULT hr = m_capturePool->LockSlotTexture(slotId, 1);
 		if (hr == S_OK)
 		{
-			// Keyed mutex 획득 성공!
 			break;
 		}
 
 		if (hr != WAIT_TIMEOUT)
 		{
-			// Keyed mutex 획득 실패...
-			return hr == WAIT_ABANDONED ? HRESULT_FROM_WIN32(WAIT_ABANDONED) : (FAILED(hr) ? hr : E_FAIL);
+			// 소유권이 불확실한 슬롯은 다시 사용하지 않는다.
+			if (hr == WAIT_ABANDONED)
+			{
+				return HRESULT_FROM_WIN32(WAIT_ABANDONED);
+			}
+
+			return FAILED(hr) ? hr : E_FAIL;
 		}
 
-		if (::GetTickCount64() - acquireStarted >= FRAME_POOL_MUTEX_TIMEOUT_MS)
+		if (Clock::now() >= deadline)
 		{
-			// Keyed mutex 획득을 여러번 시도했으나
-			// FRAME_POOL_MUTEX_TIMEOUT_MS 시간이 지나면 예약을 취소한다.
 			m_capturePool->CancelReservation(slotId);
-
 			return S_FALSE;
 		}
 	}
 
-	HRESULT copyResult = S_OK;
 	{
 		D3D11ImmediateContextGuard guard(m_D3D11Engine->GetImmediateContextGate());
 
-		// 캡쳐 텍스처를 Slot 소유 텍스처 풀에 복사후 GPU 에 작업을 제출
-		const HRESULT submitResult = m_capturePool->SubmitCopy(*context, slotId, *capturedTexture);
+		// 슬롯에 복사 명령을 기록한 뒤 완료 통지를 요청한다.
+		const HRESULT submitResult = m_capturePool->SubmitCopy(*m_copyContext.Get(), slotId, *capturedTexture);
 
-		// 복사 작업 이후 획득한 Keyed mutex 반납
+		if (SUCCEEDED(submitResult))
+		{
+			// 한 번에 하나의 복사만 제출하므로 완료 이벤트 하나를 재사용한다.
+			m_copyContext->Flush1(D3D11_CONTEXT_TYPE_ALL, m_copyCompletedEvent.Get());
+		}
+
+		// 명령 기록 실패 시에도 획득한 Keyed Mutex를 반납한다.
 		const HRESULT releaseResult = m_capturePool->UnlockSlotTexture(slotId);
-
-		copyResult = FAILED(submitResult) ? submitResult : releaseResult;
+		if (FAILED(submitResult) || FAILED(releaseResult))
+		{
+			return FAILED(submitResult) ? submitResult : releaseResult;
+		}
 	}
 
-	if (FAILED(copyResult))
-	{
-		return copyResult;
-	}
-
-	// 제출 후 중단/오류가 난 슬롯은 BUSY로 남긴다. 새 generation에서만 재생성한다.
-	// 복사 완료 여부 조회
-	const HRESULT waitResult = WaitForFrameSlotCopy(slotId);
-	if (waitResult == S_FALSE)
-	{
-		return S_FALSE;
-	}
-
-	if (FAILED(waitResult))
+	// ContextGate 밖에서 기다린다. 제출 후 중단된 슬롯은 현재 풀에서 재사용하지 않는다.
+	const HRESULT waitResult = WaitForFrameSlotCopy();
+	if (waitResult != S_OK)
 	{
 		return waitResult;
 	}
 
-	// 복사 완료가 확인되면 해당 슬롯에 새 프레임 정보, 다음 프레임 번호, 상태 등을 업데이트
+	if (stopToken.stop_requested())
+	{
+		return S_FALSE;
+	}
+
 	return m_capturePool->Publish(slotId) ? S_OK : S_FALSE;
 }
 
-HRESULT D3D11DuplicateEngine_Impl::WaitForFrameSlotCopy(std::int32_t slotId)
+HRESULT D3D11DuplicateEngine_Impl::WaitForFrameSlotCopy() const noexcept
 {
-	// 슬롯에 텍스처 복사가 완료되었는지 확인
-	// SubmitCopy 가 성공했다고 GPU 복사가 끝난 것이 아니므로 Query 로 확인한다.
-	ID3D11DeviceContext* context = m_D3D11Engine->GetD3DDeviceContext();
-	const ULONGLONG started = ::GetTickCount64();
-
-	// kCopyTimeout_ms 시간 동안 텍스처 복사 완료를 반복하여 확인
-	for (;;)
+	// GPU 복사 완료 또는 캡처 종료 요청이 발생할 때까지 기다린다.
+	const HANDLE events[] =
 	{
-		const HRESULT stopResult = SleepUnlessStopping(0);
-		if (stopResult != S_OK)
-		{
-			return stopResult;
-		}
+		m_duplicateThread.GetStopEvent(),
+		m_copyCompletedEvent.Get()
+	};
 
-		HRESULT hr;
-		{
-			D3D11ImmediateContextGuard guard(m_D3D11Engine->GetImmediateContextGate());
-
-			hr = m_capturePool->CheckCopyCompleted(*context, slotId);
-		}
-
-		if (hr == S_OK)
-		{
-			// 복사 완료 확인
-			return S_OK;
-		}
-
-		// 복사 완료가 확인 되지 않았으므로
-		// kCopyTimeout_ms 시간 동안 반복하여 확인한다.
-		// GetData의 S_FALSE는 복사 진행 중이므로 계속 기다린다.
-		if (hr != S_FALSE)
-		{
-			return FAILED(hr) ? hr : E_FAIL;
-		}
-
-		if (::GetTickCount64() - started >= kCopyTimeout_ms)
-		{
-			return HRESULT_FROM_WIN32(ERROR_TIMEOUT);
-		}
-
-		const HRESULT waitResult = SleepUnlessStopping(1);
-		if (waitResult != S_OK)
-		{
-			return waitResult;
-		}
+	if (!events[0] || !events[1])
+	{
+		return E_HANDLE;
 	}
+
+	const DWORD waitResult = ::WaitForMultipleObjects(2, events, FALSE, kCopyTimeout_ms);
+
+	// 종료 요청과 복사 완료가 동시에 발생하면 종료를 우선한다.
+	if (waitResult == WAIT_OBJECT_0)
+	{
+		return S_FALSE;
+	}
+
+	if (waitResult == WAIT_OBJECT_0 + 1)
+	{
+		// Flush1은 HRESULT를 반환하지 않으므로 장치 상태도 확인한다.
+		return m_D3D11Engine->GetD3DDevice()->GetDeviceRemovedReason();
+	}
+
+	if (waitResult == WAIT_TIMEOUT)
+	{
+		const HRESULT hr = m_D3D11Engine->GetD3DDevice()->GetDeviceRemovedReason();
+
+		return FAILED(hr) ? hr : HRESULT_FROM_WIN32(ERROR_TIMEOUT);
+	}
+
+	if (waitResult == WAIT_FAILED)
+	{
+		const DWORD error = ::GetLastError();
+
+		return error != ERROR_SUCCESS ? HRESULT_FROM_WIN32(error) : E_FAIL;
+	}
+
+	return E_FAIL;
 }
 
 void D3D11DuplicateEngine_Impl::SetCaptureState(CaptureState state) noexcept
@@ -764,33 +781,4 @@ void D3D11DuplicateEngine_Impl::EnterFaulted(HRESULT hr)
 	}
 
 	NotifyEvent(code, hr);
-}
-
-HRESULT D3D11DuplicateEngine_Impl::SleepUnlessStopping(std::uint32_t milliseconds) const noexcept
-{
-	// 지정 시간 동안 대기하되 캡처 스레드의 종료 요청이 오면 즉시 반환한다.
-	HANDLE stopEvent = m_duplicateThread ? m_duplicateThread->GetStopEvent() : nullptr;
-	if (!stopEvent)
-	{
-		return E_HANDLE;
-	}
-
-	const DWORD result = ::WaitForSingleObject(stopEvent, milliseconds);
-	if (result == WAIT_TIMEOUT)
-	{
-		return S_OK;
-	}
-
-	if (result == WAIT_OBJECT_0)
-	{
-		return S_FALSE;
-	}
-
-	if (result == WAIT_FAILED)
-	{
-		const DWORD error = ::GetLastError();
-		return error != ERROR_SUCCESS ? HRESULT_FROM_WIN32(error) : E_FAIL;
-	}
-
-	return E_UNEXPECTED;
 }

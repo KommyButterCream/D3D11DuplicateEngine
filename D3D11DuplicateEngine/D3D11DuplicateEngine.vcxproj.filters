@@ -17,7 +17,7 @@
     <ClCompile Include="D3D11DuplicateEngine_Impl.cpp">
       <Filter>소스 파일</Filter>
     </ClCompile>
-    <ClCompile Include="D3D11DuplicateThread.cpp">
+    <ClCompile Include="DuplicateThread.cpp">
       <Filter>소스 파일</Filter>
     </ClCompile>
     <ClCompile Include="pch.cpp">
@@ -43,7 +43,7 @@
     <ClInclude Include="D3D11DuplicateEngine_Impl.h">
       <Filter>헤더 파일</Filter>
     </ClInclude>
-    <ClInclude Include="D3D11DuplicateThread.h">
+    <ClInclude Include="DuplicateThread.h">
       <Filter>헤더 파일</Filter>
     </ClInclude>
     <ClInclude Include="pch.h">
