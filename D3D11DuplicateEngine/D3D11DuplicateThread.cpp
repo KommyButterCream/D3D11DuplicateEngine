@@ -25,14 +25,14 @@ void D3D11DuplicateThread::Run()
     const std::uint64_t fps = m_duplicateEngine->GetTargetFps();
     if (fps == 0 || fps > 240)
     {
-        m_duplicateEngine->EnterFaulted(CaptureEventCode::Faulted, E_INVALIDARG);
+        m_duplicateEngine->EnterFaulted(E_INVALIDARG);
         return;
     }
 
     WaitableTimer timer;
     if (!timer.IsValid())
     {
-        m_duplicateEngine->EnterFaulted(CaptureEventCode::Faulted, E_FAIL);
+        m_duplicateEngine->EnterFaulted(E_FAIL);
         return;
     }
 
@@ -42,7 +42,7 @@ void D3D11DuplicateThread::Run()
     // 타이머로 캡처 시도를 제한한다. 실제 발행 주기는 화면 갱신과 처리 시간에 따라 달라진다.
     if (!timer.SignalEvery(0.0, periodMs))
     {
-        m_duplicateEngine->EnterFaulted(CaptureEventCode::Faulted, E_FAIL);
+        m_duplicateEngine->EnterFaulted(E_FAIL);
         return;
     }
 
@@ -57,7 +57,7 @@ void D3D11DuplicateThread::Run()
 
         if (waitResult != WaitableTimer::WaitResult::Signaled)
         {
-            m_duplicateEngine->EnterFaulted(CaptureEventCode::Faulted, E_FAIL);
+            m_duplicateEngine->EnterFaulted(E_FAIL);
 
             break;
         }

@@ -452,7 +452,7 @@ void D3D11DuplicateEngine_Impl::ProcessCaptureFrame()
 	if (!captureFrame.texture)
 	{
 		// EnterFaulted에서 획득한 DXGI 프레임도 반납한다.
-		EnterFaulted(CaptureEventCode::Faulted, E_POINTER);
+		EnterFaulted(E_POINTER);
 		return;
 	}
 
@@ -463,7 +463,7 @@ void D3D11DuplicateEngine_Impl::ProcessCaptureFrame()
 
 		if (FAILED(hr))
 		{
-			EnterFaulted(CaptureEventCode::Faulted, hr);
+			EnterFaulted(hr);
 		}
 
 		return;
@@ -478,13 +478,13 @@ void D3D11DuplicateEngine_Impl::ProcessCaptureFrame()
 	// 복사와 반납이 모두 실패하면 먼저 발생한 복사 오류를 보존한다.
 	if (FAILED(publishResult))
 	{
-		EnterFaulted(CaptureEventCode::Faulted, publishResult);
+		EnterFaulted(publishResult);
 		return;
 	}
 
 	if (FAILED(releaseResult))
 	{
-		EnterFaulted(CaptureEventCode::Faulted, releaseResult);
+		EnterFaulted(releaseResult);
 		return;
 	}
 
@@ -516,21 +516,14 @@ bool D3D11DuplicateEngine_Impl::AcquireNextDxgiFrame(UINT timeout_ms, CaptureFra
 
 	if (FAILED(hr))
 	{
-		RecordError(hr);
-
-		const CaptureEventCode code = hr == DXGI_ERROR_ACCESS_LOST
-			? CaptureEventCode::AccessLost
-			: ((hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET)
-				? CaptureEventCode::DeviceRemoved : CaptureEventCode::Faulted);
-		EnterFaulted(code, hr);
-
+		EnterFaulted(hr);
 		return false;
 	}
 
 	m_frameAcquired = true;
 	if (!desktopResource)
 	{
-		EnterFaulted(CaptureEventCode::Faulted, E_POINTER);
+		EnterFaulted(E_POINTER);
 
 		return false;
 	}
@@ -539,7 +532,7 @@ bool D3D11DuplicateEngine_Impl::AcquireNextDxgiFrame(UINT timeout_ms, CaptureFra
 
 	if (FAILED(hr) || !m_capturedTexture)
 	{
-		EnterFaulted(CaptureEventCode::Faulted, FAILED(hr) ? hr : E_POINTER);
+		EnterFaulted(FAILED(hr) ? hr : E_POINTER);
 
 		return false;
 	}
@@ -749,7 +742,7 @@ void D3D11DuplicateEngine_Impl::RecordError(HRESULT hr) noexcept
 	m_lastError.store(hr);
 }
 
-void D3D11DuplicateEngine_Impl::EnterFaulted(CaptureEventCode code, HRESULT hr)
+void D3D11DuplicateEngine_Impl::EnterFaulted(HRESULT hr)
 {
 	// 획득 프레임을 반납하고 풀을 닫은 뒤 오류 상태로 전환하여 알린다.
 	ReleaseDxgiFrame();
@@ -759,6 +752,17 @@ void D3D11DuplicateEngine_Impl::EnterFaulted(CaptureEventCode code, HRESULT hr)
 	RecordError(hr);
 
 	SetCaptureState(CaptureState::Faulted);
+	// 복제 세션 손실은 프레임 획득과 반납 중 어느 쪽에서도 발생할 수 있다.
+	CaptureEventCode code = CaptureEventCode::Faulted;
+	if (hr == DXGI_ERROR_ACCESS_LOST)
+	{
+		code = CaptureEventCode::AccessLost;
+	}
+	else if (hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET)
+	{
+		code = CaptureEventCode::DeviceRemoved;
+	}
+
 	NotifyEvent(code, hr);
 }
 

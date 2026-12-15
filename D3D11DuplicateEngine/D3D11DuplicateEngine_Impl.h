@@ -86,7 +86,7 @@ private:
 	void NotifyEvent(CaptureEventCode code, HRESULT hr);
 	void RecordError(HRESULT hr) noexcept;
 
-	void EnterFaulted(CaptureEventCode code, HRESULT hr);
+	void EnterFaulted(HRESULT hr);
 
 	// S_OK: 대기 완료, S_FALSE: 정지 요청, 실패 HRESULT: 대기 오류. 캡처 스레드 전용.
 	HRESULT SleepUnlessStopping(std::uint32_t milliseconds) const noexcept;
