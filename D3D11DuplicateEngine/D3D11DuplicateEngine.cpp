@@ -92,6 +92,11 @@ std::uint32_t D3D11DuplicateEngine::GetOutputCount() const
     return m_impl->GetOutputCount();
 }
 
+bool D3D11DuplicateEngine::GetOutputDescription(DXGI_OUTPUT_DESC& description) const noexcept
+{
+    return m_impl->GetOutputDescription(description);
+}
+
 std::uint32_t D3D11DuplicateEngine::GetOutputWidth() const noexcept
 {
     return m_impl->GetOutputWidth();

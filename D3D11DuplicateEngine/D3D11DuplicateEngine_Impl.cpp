@@ -293,6 +293,20 @@ std::uint32_t D3D11DuplicateEngine_Impl::GetOutputCount() const
 	return count;
 }
 
+bool D3D11DuplicateEngine_Impl::GetOutputDescription(DXGI_OUTPUT_DESC& description) const noexcept
+{
+	// 다시 열거하면 같은 인덱스가 다른 모니터를 가리킬 수 있어 초기화 당시 정보를 반환한다.
+	description = {};
+	if (!IsInitialized())
+	{
+		return false;
+	}
+
+	description = m_outputDesc;
+
+	return true;
+}
+
 std::uint32_t D3D11DuplicateEngine_Impl::GetOutputWidth() const noexcept
 {
 	// 초기화된 복제 출력의 가로 해상도를 반환한다.

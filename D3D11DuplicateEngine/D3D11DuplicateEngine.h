@@ -73,6 +73,10 @@ public:
 	// 현재 장치 어댑터의 모니터 수. 초기화 전에는 0을 반환한다.
 	D3D11_DUPLICATE_ENGINE_API std::uint32_t GetOutputCount() const;
 
+	// 실제 복제 대상으로 선택한 출력 정보를 복사한다. Monitor는 빌린 핸들이다.
+	// 초기화 후 Shutdown 전에 수명 제어 스레드에서 조회한다.
+	[[nodiscard]] D3D11_DUPLICATE_ENGINE_API bool GetOutputDescription(DXGI_OUTPUT_DESC& description) const noexcept;
+
 	// 해상도 변경은 Shutdown 후 Initialize로 적용한다.
 	D3D11_DUPLICATE_ENGINE_API std::uint32_t GetOutputWidth() const noexcept;
 	D3D11_DUPLICATE_ENGINE_API std::uint32_t GetOutputHeight() const noexcept;

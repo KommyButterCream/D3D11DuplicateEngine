@@ -49,6 +49,7 @@ public:
 	bool IsImmediateContextGateEnabled() const;
 
 	std::uint32_t GetOutputCount() const;
+	bool GetOutputDescription(DXGI_OUTPUT_DESC& description) const noexcept;
 
 	std::uint32_t GetOutputWidth() const noexcept;
 	std::uint32_t GetOutputHeight() const noexcept;
