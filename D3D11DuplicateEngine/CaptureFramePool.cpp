@@ -299,7 +299,7 @@ FrameLease CaptureFramePool::AcquireLatestLease()
 		}
 
 		// 기록과 텍스처 참조를 함께 확보한 뒤 RAII 객체에 인계한다.
-		entry = {m_latest, m_slots[m_latest].m_frameId, m_generation, ++m_nextLeaseId};
+		entry = { m_latest, m_slots[m_latest].m_frameId, m_generation, ++m_nextLeaseId };
 
 		// 해당 슬롯의 레퍼런스 카운트와 리스 카운트 증가.
 		++m_slots[m_latest].m_references;
@@ -339,7 +339,7 @@ bool CaptureFramePool::ReleaseLease(const FrameLease& lease)
 	// 레코드 정보를 생성 후 일치하는 것을 찾아 참조를 해제하고
 	// 해당 리소스 슬롯의 참조 횟수도 내린다.
 	// 해당 인덱스의 LeaseRecord 도 초기화 하여 다음 Acquire 에 재사용 할 수 있도록 한다.
-	const LeaseRecord record = {lease.m_slotId, lease.m_frameId, lease.m_generation, lease.m_leaseId};
+	const LeaseRecord record = { lease.m_slotId, lease.m_frameId, lease.m_generation, lease.m_leaseId };
 	for (LeaseRecord& entry : m_leases)
 	{
 		if (!(entry == record))

@@ -657,7 +657,7 @@ HRESULT D3D11DuplicateEngine_Impl::CopyCaptureTextureToPool(
 HRESULT D3D11DuplicateEngine_Impl::WaitForFrameSlotCopy() const noexcept
 {
 	// GPU 복사 완료 또는 캡처 종료 요청이 발생할 때까지 기다린다.
-	const HANDLE events[] = {m_duplicateThread.GetStopEvent(), m_copyCompletedEvent.Get()};
+	const HANDLE events[] = { m_duplicateThread.GetStopEvent(), m_copyCompletedEvent.Get() };
 
 	if (!events[0] || !events[1])
 	{

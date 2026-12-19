@@ -101,7 +101,7 @@ private:
 
 private:
 	// 초기화 시 설정
-	std::atomic<bool> m_initialized{false};
+	std::atomic<bool> m_initialized{ false };
 
 	// lifecycle 및 콜백 등록 호출은 호스트 한 스레드에서 직렬화한다.
 	// StopThread 이후에는 Shutdown/Initialize를 거쳐야 다시 시작할 수 있다.
@@ -131,11 +131,11 @@ private:
 	DXGI_OUTPUT_DESC m_outputDesc = {};
 
 	// 초기화 시 설정한 목표 FPS.
-	std::atomic<std::uint64_t> m_captureFPS{0};
+	std::atomic<std::uint64_t> m_captureFPS{ 0 };
 
 	// 상태 / 마지막 오류
-	std::atomic<CaptureState> m_captureState{CaptureState::Idle};
-	std::atomic<HRESULT> m_lastError{S_OK};
+	std::atomic<CaptureState> m_captureState{ CaptureState::Idle };
+	std::atomic<HRESULT> m_lastError{ S_OK };
 
 	// 캡처 스레드 전용 상태
 	Microsoft::WRL::ComPtr<ID3D11Texture2D> m_capturedTexture;
