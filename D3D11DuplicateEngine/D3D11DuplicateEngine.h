@@ -9,7 +9,7 @@
 class D3D11DuplicateEngine_Impl;
 class D3D11RenderEngine;
 
-using FrameCallback = void(*)(void* userData);
+using FrameCallback = void (*)(void* userData);
 
 // 호스트가 제공한 캡처 전용 device로 화면을 발행한다. 내부 구현은 DLL에 숨긴다.
 // 초기화 → 콜백 등록 → 시작 → 정지 → 소비자 사용권 반납 → 종료 순서로 사용한다.
@@ -85,5 +85,5 @@ public:
 	D3D11_DUPLICATE_ENGINE_API ID3D11Device1* GetD3DDevice() const;
 
 private:
-    std::unique_ptr<D3D11DuplicateEngine_Impl> m_impl;
+	std::unique_ptr<D3D11DuplicateEngine_Impl> m_impl;
 };

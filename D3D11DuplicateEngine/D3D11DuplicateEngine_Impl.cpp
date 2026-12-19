@@ -45,8 +45,8 @@ namespace
 }
 
 D3D11DuplicateEngine_Impl::D3D11DuplicateEngine_Impl()
-	: m_capturePool(std::make_unique<CaptureFramePool>())
-	, m_duplicateThread(*this)
+    : m_capturePool(std::make_unique<CaptureFramePool>())
+    , m_duplicateThread(*this)
 {
 	// 캡처 프레임과 소비자 사용권을 관리할 풀을 준비한다.
 }
@@ -72,9 +72,7 @@ bool D3D11DuplicateEngine_Impl::Initialize(D3D11RenderEngine& captureEngine, con
 		return false;
 	}
 
-	if (!captureEngine.IsDeviceAvailable() ||
-		!captureEngine.GetD3DDevice() ||
-		!captureEngine.GetD3DDeviceContext())
+	if (!captureEngine.IsDeviceAvailable() || !captureEngine.GetD3DDevice() || !captureEngine.GetD3DDeviceContext())
 	{
 		RecordError(E_INVALIDARG);
 
@@ -151,8 +149,8 @@ void D3D11DuplicateEngine_Impl::Shutdown()
 bool D3D11DuplicateEngine_Impl::StartThread()
 {
 	// 초기화된 엔진의 캡처 스레드를 생성하고 실행 상태로 전환한다.
-	if (!IsInitialized() || m_startConsumed ||
-		GetCaptureState() != CaptureState::Idle || m_duplicateThread.IsJoinable())
+	if (!IsInitialized() || m_startConsumed || GetCaptureState() != CaptureState::Idle ||
+	    m_duplicateThread.IsJoinable())
 	{
 		return false;
 	}
@@ -214,6 +212,7 @@ void D3D11DuplicateEngine_Impl::SetFrameCaptureCallback(FrameCallback funcCallba
 	if (m_duplicateThread.IsJoinable())
 	{
 		RecordError(DXGI_ERROR_INVALID_CALL);
+
 		return;
 	}
 
@@ -227,6 +226,7 @@ void D3D11DuplicateEngine_Impl::SetCaptureEventCallback(CaptureEventCallback fun
 	if (m_duplicateThread.IsJoinable())
 	{
 		RecordError(DXGI_ERROR_INVALID_CALL);
+
 		return;
 	}
 
@@ -397,6 +397,7 @@ HRESULT D3D11DuplicateEngine_Impl::InitializeDuplication(std::uint32_t outputInd
 	if (FAILED(hr))
 	{
 		m_dxgiOutput.Reset();
+
 		return hr;
 	}
 
@@ -408,11 +409,10 @@ HRESULT D3D11DuplicateEngine_Impl::InitializeDuplication(std::uint32_t outputInd
 bool D3D11DuplicateEngine_Impl::CreateFrameResources()
 {
 	// GPU 복사에 필요한 인터페이스와 완료 이벤트, 공유 프레임 풀을 준비한다.
-	if (!m_D3D11Engine ||
-		!m_D3D11Engine->GetD3DDevice() ||
-		!m_D3D11Engine->GetD3DDeviceContext())
+	if (!m_D3D11Engine || !m_D3D11Engine->GetD3DDevice() || !m_D3D11Engine->GetD3DDeviceContext())
 	{
 		RecordError(E_POINTER);
+
 		return false;
 	}
 
@@ -424,6 +424,7 @@ bool D3D11DuplicateEngine_Impl::CreateFrameResources()
 	if (FAILED(hr))
 	{
 		RecordError(hr);
+
 		return false;
 	}
 
@@ -434,10 +435,7 @@ bool D3D11DuplicateEngine_Impl::CreateFrameResources()
 	{
 		const DWORD error = ::GetLastError();
 
-		RecordError(
-			error != ERROR_SUCCESS
-			? HRESULT_FROM_WIN32(error)
-			: E_FAIL);
+		RecordError(error != ERROR_SUCCESS ? HRESULT_FROM_WIN32(error) : E_FAIL);
 
 		return false;
 	}
@@ -445,13 +443,14 @@ bool D3D11DuplicateEngine_Impl::CreateFrameResources()
 	m_copyCompletedEvent.Attach(eventHandle);
 
 	hr = m_capturePool->CreateResources(
-		*m_D3D11Engine->GetD3DDevice(),
-		m_duplDesc.ModeDesc.Width,
-		m_duplDesc.ModeDesc.Height);
+	    *m_D3D11Engine->GetD3DDevice(),
+	    m_duplDesc.ModeDesc.Width,
+	    m_duplDesc.ModeDesc.Height);
 
 	if (FAILED(hr))
 	{
 		RecordError(hr);
+
 		return false;
 	}
 
@@ -492,6 +491,7 @@ void D3D11DuplicateEngine_Impl::ProcessCaptureFrame(const std::stop_token& stopT
 	{
 		// EnterFaulted에서 획득한 DXGI 프레임도 반납한다.
 		EnterFaulted(E_POINTER);
+
 		return;
 	}
 
@@ -518,12 +518,14 @@ void D3D11DuplicateEngine_Impl::ProcessCaptureFrame(const std::stop_token& stopT
 	if (FAILED(publishResult))
 	{
 		EnterFaulted(publishResult);
+
 		return;
 	}
 
 	if (FAILED(releaseResult))
 	{
 		EnterFaulted(releaseResult);
+
 		return;
 	}
 
@@ -556,6 +558,7 @@ bool D3D11DuplicateEngine_Impl::AcquireNextDxgiFrame(UINT timeout_ms, CaptureFra
 	if (FAILED(hr))
 	{
 		EnterFaulted(hr);
+
 		return false;
 	}
 
@@ -592,7 +595,7 @@ HRESULT D3D11DuplicateEngine_Impl::ReleaseDxgiFrame()
 	{
 		// 다른 스레드의 immediate context 작업과 표면 반환 순서를 맞춘다.
 		D3D11ImmediateContextGuard contextGuard(m_D3D11Engine ? m_D3D11Engine->GetImmediateContextGate() : nullptr);
-		
+
 		result = m_deskDupl->ReleaseFrame();
 		m_frameAcquired = false;
 
@@ -607,7 +610,9 @@ HRESULT D3D11DuplicateEngine_Impl::ReleaseDxgiFrame()
 	return result;
 }
 
-HRESULT D3D11DuplicateEngine_Impl::CopyCaptureTextureToPool(ID3D11Texture2D* capturedTexture, const std::stop_token& stopToken)
+HRESULT D3D11DuplicateEngine_Impl::CopyCaptureTextureToPool(
+    ID3D11Texture2D* capturedTexture,
+    const std::stop_token& stopToken)
 {
 	// GPU 복사 완료가 확인된 슬롯만 소비자에게 공개한다.
 	using Clock = std::chrono::steady_clock;
@@ -665,6 +670,7 @@ HRESULT D3D11DuplicateEngine_Impl::CopyCaptureTextureToPool(ID3D11Texture2D* cap
 		if (Clock::now() >= deadline)
 		{
 			m_capturePool->CancelReservation(slotId);
+
 			return S_FALSE;
 		}
 	}
@@ -707,11 +713,7 @@ HRESULT D3D11DuplicateEngine_Impl::CopyCaptureTextureToPool(ID3D11Texture2D* cap
 HRESULT D3D11DuplicateEngine_Impl::WaitForFrameSlotCopy() const noexcept
 {
 	// GPU 복사 완료 또는 캡처 종료 요청이 발생할 때까지 기다린다.
-	const HANDLE events[] =
-	{
-		m_duplicateThread.GetStopEvent(),
-		m_copyCompletedEvent.Get()
-	};
+	const HANDLE events[] = {m_duplicateThread.GetStopEvent(), m_copyCompletedEvent.Get()};
 
 	if (!events[0] || !events[1])
 	{

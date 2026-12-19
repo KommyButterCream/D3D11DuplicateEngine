@@ -36,7 +36,7 @@ enum class CaptureEventCode : std::uint32_t
 };
 
 // 캡처 스레드에서 호출된다. 블로킹 작업을 하면 안 된다.
-using CaptureEventCallback = void(*)(CaptureEventCode code, HRESULT hr, void* userData);
+using CaptureEventCallback = void (*)(CaptureEventCode code, HRESULT hr, void* userData);
 
 // 공유 프레임 풀의 keyed mutex 규약
 // 키를 하나만 쓴다. 생산자 키 / 소비자 키를 번갈아 쓰는 방식은 두 쪽이

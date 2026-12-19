@@ -13,36 +13,36 @@ class D3D11DuplicateEngine_Impl;
 class DuplicateThread final
 {
 public:
-    explicit DuplicateThread(D3D11DuplicateEngine_Impl& engine) noexcept;
+	explicit DuplicateThread(D3D11DuplicateEngine_Impl& engine) noexcept;
 
-    ~DuplicateThread();
+	~DuplicateThread();
 
-    DuplicateThread(const DuplicateThread&) = delete;
-    DuplicateThread& operator=(const DuplicateThread&) = delete;
-    DuplicateThread(DuplicateThread&&) = delete;
-    DuplicateThread& operator=(DuplicateThread&&) = delete;
+	DuplicateThread(const DuplicateThread&) = delete;
+	DuplicateThread& operator=(const DuplicateThread&) = delete;
+	DuplicateThread(DuplicateThread&&) = delete;
+	DuplicateThread& operator=(DuplicateThread&&) = delete;
 
 public:
-    bool Start();
-    void Stop();
+	bool Start();
+	void Stop();
 
-    bool IsJoinable() const noexcept;
-    HANDLE GetStopEvent() const noexcept;
-
-private:
-    void Run(std::stop_token stopToken);
+	bool IsJoinable() const noexcept;
+	HANDLE GetStopEvent() const noexcept;
 
 private:
-    struct HandleDeleter
-    {
-        void operator()(HANDLE handle) const noexcept;
-    };
-
-    using UniqueHandle = std::unique_ptr<void, HandleDeleter>;
+	void Run(std::stop_token stopToken);
 
 private:
-    D3D11DuplicateEngine_Impl& m_engine;
+	struct HandleDeleter
+	{
+		void operator()(HANDLE handle) const noexcept;
+	};
 
-    UniqueHandle m_stopEvent;
-    std::jthread m_thread;
+	using UniqueHandle = std::unique_ptr<void, HandleDeleter>;
+
+private:
+	D3D11DuplicateEngine_Impl& m_engine;
+
+	UniqueHandle m_stopEvent;
+	std::jthread m_thread;
 };
