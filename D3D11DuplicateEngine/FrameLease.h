@@ -1,8 +1,8 @@
 #pragma once
 
-#include <cstdint> // for std::int32_t, std::uint64_t
-
 #include "CommonTypes.h"
+
+#include <cstdint> // for std::int32_t, std::uint64_t
 
 class CaptureFramePool;
 

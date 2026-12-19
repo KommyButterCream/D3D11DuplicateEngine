@@ -1,47 +1,21 @@
 #include "pch.h"
-#include "D3D11DuplicateEngine_Impl.h"
-#include "CaptureFramePool.h"
 
-#include "../../../Module/D3D11Engine/Core/D3D11RenderEngine.h"
+#include "D3D11DuplicateEngine_Impl.h"
+
+#include "CaptureFramePool.h"
+#include "../../D3D11Engine/Device/ID3D11ImmediateContextGate.h"
 
 #include <wrl/client.h>
 
 #include <chrono> // for std::chrono::steady_clock, std::chrono::milliseconds
-#include <stop_token> // for std::stop_token
-#include <memory> // for std::make_unique
 #include <cstdint> // for std::int32_t, std::uint32_t, std::uint64_t
+#include <memory> // for std::make_unique
+#include <stop_token> // for std::stop_token
 
 namespace
 {
 	constexpr UINT kAcquireTimeout_ms = 8;
 	constexpr DWORD kCopyTimeout_ms = 100;
-
-	HRESULT GetDeviceAdapter(D3D11RenderEngine* engine, IDXGIAdapter** adapter)
-	{
-		if (!adapter)
-		{
-			return E_POINTER;
-		}
-
-		*adapter = nullptr;
-
-		if (!engine || !engine->GetD3DDevice())
-		{
-			return E_POINTER;
-		}
-
-		Microsoft::WRL::ComPtr<IDXGIDevice> dxgiDevice;
-
-		const HRESULT hr = engine->GetD3DDevice()->QueryInterface(IID_PPV_ARGS(dxgiDevice.GetAddressOf()));
-
-		if (FAILED(hr))
-		{
-			return hr;
-		}
-
-		// 어댑터 참조는 호출자에게 전달하고 임시 DXGI 장치 참조는 자동 반납한다.
-		return dxgiDevice->GetAdapter(adapter);
-	}
 }
 
 D3D11DuplicateEngine_Impl::D3D11DuplicateEngine_Impl()
@@ -57,7 +31,10 @@ D3D11DuplicateEngine_Impl::~D3D11DuplicateEngine_Impl()
 	Shutdown();
 }
 
-bool D3D11DuplicateEngine_Impl::Initialize(D3D11RenderEngine& captureEngine, const CaptureConfig& config)
+bool D3D11DuplicateEngine_Impl::Initialize(
+    ID3D11Device* device,
+    const CaptureConfig& config,
+    ID3D11ImmediateContextGate* contextGate)
 {
 	// 캡처 설정을 검증하고 지정 출력의 DXGI 복제와 프레임 풀을 초기화한다.
 	if (IsInitialized())
@@ -65,26 +42,17 @@ bool D3D11DuplicateEngine_Impl::Initialize(D3D11RenderEngine& captureEngine, con
 		return false;
 	}
 
-	if (config.targetFps == 0 || config.targetFps > 240)
+	if (!device || config.targetFps == 0 || config.targetFps > 240)
 	{
 		RecordError(E_INVALIDARG);
 
 		return false;
 	}
 
-	if (!captureEngine.IsDeviceAvailable() || !captureEngine.GetD3DDevice() || !captureEngine.GetD3DDeviceContext())
-	{
-		RecordError(E_INVALIDARG);
-
-		return false;
-	}
-
-	// 장치 생성과 gate 설정은 호스트가 완료한 상태로 전달한다.
-	m_D3D11Engine = &captureEngine;
-
+	m_contextGate = contextGate;
 	m_captureFPS.store(config.targetFps);
 
-	const HRESULT hr = InitializeDuplication(config.outputIndex);
+	const HRESULT hr = InitializeDuplication(*device, config.outputIndex);
 	if (FAILED(hr))
 	{
 		RecordError(hr);
@@ -138,8 +106,9 @@ void D3D11DuplicateEngine_Impl::Shutdown()
 	m_duplDesc = {};
 	m_outputDesc = {};
 
-	// 외부 엔진은 삭제하지 않고 연결만 해제한다.
-	m_D3D11Engine = nullptr;
+	m_contextGate = nullptr;
+	m_adapter.Reset();
+	m_device.Reset();
 
 	m_initialized.store(false);
 	SetCaptureState(CaptureState::Idle);
@@ -260,16 +229,13 @@ CaptureState D3D11DuplicateEngine_Impl::GetCaptureState() const noexcept
 
 bool D3D11DuplicateEngine_Impl::IsImmediateContextGateEnabled() const
 {
-	// 연결된 D3D 엔진의 immediate context 접근 동기화 활성 여부를 확인한다.
-	return m_D3D11Engine && m_D3D11Engine->IsImmediateContextGateEnabled();
+	return m_contextGate && m_contextGate->IsEnabled();
 }
 
 std::uint32_t D3D11DuplicateEngine_Impl::GetOutputCount() const
 {
 	// 캡처 장치의 어댑터에 연결된 출력 개수를 조회한다.
-	Microsoft::WRL::ComPtr<IDXGIAdapter> adapter;
-
-	if (FAILED(GetDeviceAdapter(m_D3D11Engine, adapter.GetAddressOf())))
+	if (!m_adapter)
 	{
 		return 0;
 	}
@@ -280,7 +246,7 @@ std::uint32_t D3D11DuplicateEngine_Impl::GetOutputCount() const
 	{
 		Microsoft::WRL::ComPtr<IDXGIOutput> output;
 
-		const HRESULT hr = adapter->EnumOutputs(count, output.GetAddressOf());
+		const HRESULT hr = m_adapter->EnumOutputs(count, output.GetAddressOf());
 
 		if (hr != S_OK)
 		{
@@ -310,11 +276,6 @@ bool D3D11DuplicateEngine_Impl::GetOutputDescription(DXGI_OUTPUT_DESC& descripti
 std::uint32_t D3D11DuplicateEngine_Impl::GetOutputWidth() const noexcept
 {
 	// 초기화된 복제 출력의 가로 해상도를 반환한다.
-	if (!m_D3D11Engine)
-	{
-		return 0;
-	}
-
 	if (!IsInitialized())
 	{
 		return 0;
@@ -326,11 +287,6 @@ std::uint32_t D3D11DuplicateEngine_Impl::GetOutputWidth() const noexcept
 std::uint32_t D3D11DuplicateEngine_Impl::GetOutputHeight() const noexcept
 {
 	// 초기화된 복제 출력의 세로 해상도를 반환한다.
-	if (!m_D3D11Engine)
-	{
-		return 0;
-	}
-
 	if (!IsInitialized())
 	{
 		return 0;
@@ -341,37 +297,34 @@ std::uint32_t D3D11DuplicateEngine_Impl::GetOutputHeight() const noexcept
 
 ID3D11Device1* D3D11DuplicateEngine_Impl::GetD3DDevice() const
 {
-	// 연결된 캡처 엔진의 D3D 장치 포인터를 소유권 이전 없이 반환한다.
-	if (!m_D3D11Engine)
-	{
-		return nullptr;
-	}
-
-	return m_D3D11Engine->GetD3DDevice();
+	return m_device.Get();
 }
 
-// 재시도를 위해 실패 경로에서도 획득한 리소스를 해제해야 한다.
-HRESULT D3D11DuplicateEngine_Impl::InitializeDuplication(std::uint32_t outputIndex)
+HRESULT D3D11DuplicateEngine_Impl::InitializeDuplication(ID3D11Device& device, std::uint32_t outputIndex)
 {
-	// 지정한 출력의 DXGI 데스크톱 복제 객체를 생성하고 출력 정보를 저장한다.
-	if (!m_D3D11Engine)
+	// 공개 조회 API와 프레임 풀에서 사용하는 확장 인터페이스는 캡처 모듈에서 확보한다.
+	HRESULT hr = device.QueryInterface(IID_PPV_ARGS(m_device.GetAddressOf()));
+	if (FAILED(hr))
 	{
-		return E_FAIL;
+		return hr;
 	}
 
-	// 장치를 만든 어댑터의 output을 사용한다.
-	Microsoft::WRL::ComPtr<IDXGIAdapter> adapter;
+	Microsoft::WRL::ComPtr<IDXGIDevice> dxgiDevice;
+	hr = m_device.As(&dxgiDevice);
+	if (FAILED(hr))
+	{
+		return hr;
+	}
 
-	HRESULT hr = GetDeviceAdapter(m_D3D11Engine, adapter.GetAddressOf());
-
+	// 호스트가 선택한 장치와 같은 어댑터에서 출력을 열거한다.
+	hr = dxgiDevice->GetAdapter(m_adapter.GetAddressOf());
 	if (FAILED(hr))
 	{
 		return hr;
 	}
 
 	Microsoft::WRL::ComPtr<IDXGIOutput> output;
-
-	hr = adapter->EnumOutputs(outputIndex, output.GetAddressOf());
+	hr = m_adapter->EnumOutputs(outputIndex, output.GetAddressOf());
 
 	if (FAILED(hr) || !output)
 	{
@@ -392,7 +345,7 @@ HRESULT D3D11DuplicateEngine_Impl::InitializeDuplication(std::uint32_t outputInd
 		return hr;
 	}
 
-	hr = m_dxgiOutput->DuplicateOutput(m_D3D11Engine->GetD3DDevice(), m_deskDupl.ReleaseAndGetAddressOf());
+	hr = m_dxgiOutput->DuplicateOutput(m_device.Get(), m_deskDupl.ReleaseAndGetAddressOf());
 
 	if (FAILED(hr))
 	{
@@ -409,17 +362,11 @@ HRESULT D3D11DuplicateEngine_Impl::InitializeDuplication(std::uint32_t outputInd
 bool D3D11DuplicateEngine_Impl::CreateFrameResources()
 {
 	// GPU 복사에 필요한 인터페이스와 완료 이벤트, 공유 프레임 풀을 준비한다.
-	if (!m_D3D11Engine || !m_D3D11Engine->GetD3DDevice() || !m_D3D11Engine->GetD3DDeviceContext())
-	{
-		RecordError(E_POINTER);
-
-		return false;
-	}
-
-	ID3D11DeviceContext* context = m_D3D11Engine->GetD3DDeviceContext();
+	Microsoft::WRL::ComPtr<ID3D11DeviceContext> context;
+	m_device->GetImmediateContext(context.GetAddressOf());
 
 	// 기존 Immediate Context에서 Flush1을 지원하는 인터페이스를 확보한다.
-	HRESULT hr = context->QueryInterface(IID_PPV_ARGS(m_copyContext.ReleaseAndGetAddressOf()));
+	HRESULT hr = context.As(&m_copyContext);
 
 	if (FAILED(hr))
 	{
@@ -442,10 +389,7 @@ bool D3D11DuplicateEngine_Impl::CreateFrameResources()
 
 	m_copyCompletedEvent.Attach(eventHandle);
 
-	hr = m_capturePool->CreateResources(
-	    *m_D3D11Engine->GetD3DDevice(),
-	    m_duplDesc.ModeDesc.Width,
-	    m_duplDesc.ModeDesc.Height);
+	hr = m_capturePool->CreateResources(*m_device.Get(), m_duplDesc.ModeDesc.Width, m_duplDesc.ModeDesc.Height);
 
 	if (FAILED(hr))
 	{
@@ -487,7 +431,7 @@ void D3D11DuplicateEngine_Impl::ProcessCaptureFrame(const std::stop_token& stopT
 		return;
 	}
 
-	if (!captureFrame.texture)
+	if (!captureFrame.m_texture)
 	{
 		// EnterFaulted에서 획득한 DXGI 프레임도 반납한다.
 		EnterFaulted(E_POINTER);
@@ -496,7 +440,7 @@ void D3D11DuplicateEngine_Impl::ProcessCaptureFrame(const std::stop_token& stopT
 	}
 
 	// 변경 없는 프레임은 발행하지 않지만 DXGI 획득 프레임은 반납한다.
-	if (!captureFrame.desktopUpdated)
+	if (!captureFrame.m_desktopUpdated)
 	{
 		const HRESULT hr = ReleaseDxgiFrame();
 
@@ -509,7 +453,7 @@ void D3D11DuplicateEngine_Impl::ProcessCaptureFrame(const std::stop_token& stopT
 	}
 
 	// 캡처 프레임을 예약한 슬롯에 복사한다.
-	const HRESULT publishResult = CopyCaptureTextureToPool(captureFrame.texture, stopToken);
+	const HRESULT publishResult = CopyCaptureTextureToPool(captureFrame.m_texture, stopToken);
 
 	// 반납 실패 시에도 COM 참조를 정리하고 콜백 대신 오류를 통지한다.
 	const HRESULT releaseResult = ReleaseDxgiFrame();
@@ -580,8 +524,8 @@ bool D3D11DuplicateEngine_Impl::AcquireNextDxgiFrame(UINT timeout_ms, CaptureFra
 	}
 
 	// LastPresentTime이 0이면 데스크톱 이미지가 갱신되지 않았다.
-	outResult.desktopUpdated = (frameInfo.LastPresentTime.QuadPart != 0);
-	outResult.texture = m_capturedTexture.Get();
+	outResult.m_desktopUpdated = (frameInfo.LastPresentTime.QuadPart != 0);
+	outResult.m_texture = m_capturedTexture.Get();
 
 	return true;
 }
@@ -594,7 +538,7 @@ HRESULT D3D11DuplicateEngine_Impl::ReleaseDxgiFrame()
 	if (m_deskDupl && m_frameAcquired)
 	{
 		// 다른 스레드의 immediate context 작업과 표면 반환 순서를 맞춘다.
-		D3D11ImmediateContextGuard contextGuard(m_D3D11Engine ? m_D3D11Engine->GetImmediateContextGate() : nullptr);
+		D3D11ImmediateContextGuard contextGuard(m_contextGate);
 
 		result = m_deskDupl->ReleaseFrame();
 		m_frameAcquired = false;
@@ -617,7 +561,7 @@ HRESULT D3D11DuplicateEngine_Impl::CopyCaptureTextureToPool(
 	// GPU 복사 완료가 확인된 슬롯만 소비자에게 공개한다.
 	using Clock = std::chrono::steady_clock;
 
-	if (!capturedTexture || !m_D3D11Engine || !m_copyContext)
+	if (!capturedTexture || !m_device || !m_copyContext)
 	{
 		return E_POINTER;
 	}
@@ -676,7 +620,7 @@ HRESULT D3D11DuplicateEngine_Impl::CopyCaptureTextureToPool(
 	}
 
 	{
-		D3D11ImmediateContextGuard guard(m_D3D11Engine->GetImmediateContextGate());
+		D3D11ImmediateContextGuard guard(m_contextGate);
 
 		// 슬롯에 복사 명령을 기록한 뒤 완료 통지를 요청한다.
 		const HRESULT submitResult = m_capturePool->SubmitCopy(*m_copyContext.Get(), slotId, *capturedTexture);
@@ -731,12 +675,12 @@ HRESULT D3D11DuplicateEngine_Impl::WaitForFrameSlotCopy() const noexcept
 	if (waitResult == WAIT_OBJECT_0 + 1)
 	{
 		// Flush1은 HRESULT를 반환하지 않으므로 장치 상태도 확인한다.
-		return m_D3D11Engine->GetD3DDevice()->GetDeviceRemovedReason();
+		return m_device->GetDeviceRemovedReason();
 	}
 
 	if (waitResult == WAIT_TIMEOUT)
 	{
-		const HRESULT hr = m_D3D11Engine->GetD3DDevice()->GetDeviceRemovedReason();
+		const HRESULT hr = m_device->GetDeviceRemovedReason();
 
 		return FAILED(hr) ? hr : HRESULT_FROM_WIN32(ERROR_TIMEOUT);
 	}

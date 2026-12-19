@@ -10,6 +10,7 @@
 #include <Windows.h>
 #include <d3d11_1.h>
 #include <dxgi1_2.h>
+
 #include <cstdint> // for std::uint32_t, std::uint64_t
 
 // 실행 중 변경하지 않는다. 설정 변경은 종료 후 재초기화로 적용한다.

@@ -1,9 +1,11 @@
 #include "pch.h"
+
 #include "D3D11DuplicateEngine.h"
+
 #include "D3D11DuplicateEngine_Impl.h"
 
-#include <memory> // for std::make_unique
 #include <cstdint> // for std::uint32_t, std::uint64_t
+#include <memory> // for std::make_unique
 
 D3D11DuplicateEngine::D3D11DuplicateEngine()
     : m_impl(std::make_unique<D3D11DuplicateEngine_Impl>())
@@ -12,9 +14,12 @@ D3D11DuplicateEngine::D3D11DuplicateEngine()
 
 D3D11DuplicateEngine::~D3D11DuplicateEngine() = default;
 
-bool D3D11DuplicateEngine::Initialize(D3D11RenderEngine& captureEngine, const CaptureConfig& config)
+bool D3D11DuplicateEngine::Initialize(
+    ID3D11Device* device,
+    const CaptureConfig& config,
+    ID3D11ImmediateContextGate* contextGate)
 {
-	return m_impl->Initialize(captureEngine, config);
+	return m_impl->Initialize(device, config, contextGate);
 }
 
 void D3D11DuplicateEngine::Shutdown()

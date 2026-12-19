@@ -1,10 +1,12 @@
 #include "pch.h"
+
 #include "FrameLease.h"
+
 #include "CaptureFramePool.h"
 
-#include <cstdio> // for std::fprintf, stderr
 #include <cassert> // for assert
 #include <cstdint> // for std::int32_t, std::uint64_t
+#include <cstdio> // for std::fprintf, stderr
 #include <utility> // for std::exchange
 
 FrameLease::FrameLease(

@@ -1,19 +1,19 @@
 #pragma once
 
+#include "D3D11DuplicateEngine.h"
+#include "DuplicateThread.h"
+
 #include <d3d11_3.h>
 #include <wrl/client.h>
 #include <wrl/wrappers/corewrappers.h>
 
-#include <stop_token> // for std::stop_token
-#include <memory> // for std::unique_ptr
 #include <atomic> // for std::atomic
-#include <cstdint> // for std::int32_t, std::uint32_t, std::uint64_t
-
-#include "D3D11DuplicateEngine.h"
-#include "DuplicateThread.h"
+#include <cstdint> // for std::uint32_t, std::uint64_t
+#include <memory> // for std::unique_ptr
+#include <stop_token> // for std::stop_token
 
 class CaptureFramePool;
-class D3D11RenderEngine;
+class ID3D11ImmediateContextGate;
 
 class D3D11DuplicateEngine_Impl
 {
@@ -23,7 +23,7 @@ public:
 	D3D11DuplicateEngine_Impl(const D3D11DuplicateEngine_Impl&) = delete;
 	D3D11DuplicateEngine_Impl& operator=(const D3D11DuplicateEngine_Impl&) = delete;
 
-	bool Initialize(D3D11RenderEngine& captureEngine, const CaptureConfig& config);
+	bool Initialize(ID3D11Device* device, const CaptureConfig& config, ID3D11ImmediateContextGate* contextGate);
 	void Shutdown();
 
 	bool StartThread();
@@ -70,12 +70,12 @@ private:
 	// DXGI에서 빌린 캡처 결과다. 텍스처는 엔진의 ReleaseDxgiFrame까지 유효하다.
 	struct CaptureFrameResult
 	{
-		ID3D11Texture2D* texture = nullptr;
-		bool desktopUpdated = false;
+		ID3D11Texture2D* m_texture = nullptr;
+		bool m_desktopUpdated = false;
 	};
 
 	// 초기화 / 리소스 관리
-	HRESULT InitializeDuplication(std::uint32_t outputIndex);
+	HRESULT InitializeDuplication(ID3D11Device& device, std::uint32_t outputIndex);
 
 	bool CreateFrameResources();
 	void DestroyFrameResources();
@@ -110,8 +110,11 @@ private:
 	std::unique_ptr<CaptureFramePool> m_capturePool;
 
 	// D3D / DXGI 리소스
-	// 호스트 소유 엔진을 빌려 사용한다. 여기서 삭제하지 않는다.
-	D3D11RenderEngine* m_D3D11Engine = nullptr;
+	Microsoft::WRL::ComPtr<ID3D11Device1> m_device;
+	Microsoft::WRL::ComPtr<IDXGIAdapter> m_adapter;
+
+	// 게이트는 호스트 소유다. 캡처 스레드가 종료되고 프레임을 반납한 뒤 연결을 끊는다.
+	ID3D11ImmediateContextGate* m_contextGate = nullptr;
 
 	// GPU 작업 제출 및 완료 통지에 사용하는 Immediate Context 확장 인터페이스
 	Microsoft::WRL::ComPtr<ID3D11DeviceContext3> m_copyContext;

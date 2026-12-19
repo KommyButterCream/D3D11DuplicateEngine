@@ -1,9 +1,11 @@
 #include "pch.h"
+
 #include "CaptureFramePool.h"
 
 #include <array>   // for std::array
-#include <mutex>   // for std::mutex, std::lock_guard, std::unique_lock
+#include <cstddef> // for std::size_t
 #include <cstdint> // for std::int32_t
+#include <mutex>   // for std::mutex, std::lock_guard, std::unique_lock
 #include <utility> // for std::move
 
 HRESULT CaptureFramePool::CreateResources(ID3D11Device& device, UINT width, UINT height)
@@ -37,14 +39,14 @@ HRESULT CaptureFramePool::CreateResources(ID3D11Device& device, UINT width, UINT
 		// 별도 device와 공유하고 GPU 접근을 직렬화한다.
 		desc.MiscFlags = D3D11_RESOURCE_MISC_SHARED_KEYEDMUTEX | D3D11_RESOURCE_MISC_SHARED_NTHANDLE;
 
-		HRESULT hr = device.CreateTexture2D(&desc, nullptr, frameSlot.texture.GetAddressOf());
+		HRESULT hr = device.CreateTexture2D(&desc, nullptr, frameSlot.m_texture.GetAddressOf());
 		if (FAILED(hr))
 		{
 			return hr;
 		}
 
 		Microsoft::WRL::ComPtr<IDXGIResource1> dxgiResource;
-		hr = frameSlot.texture->QueryInterface(IID_PPV_ARGS(dxgiResource.GetAddressOf()));
+		hr = frameSlot.m_texture->QueryInterface(IID_PPV_ARGS(dxgiResource.GetAddressOf()));
 		if (FAILED(hr) || !dxgiResource)
 		{
 			return FAILED(hr) ? hr : E_POINTER;
@@ -54,15 +56,15 @@ HRESULT CaptureFramePool::CreateResources(ID3D11Device& device, UINT width, UINT
 		    nullptr,
 		    DXGI_SHARED_RESOURCE_READ | DXGI_SHARED_RESOURCE_WRITE,
 		    nullptr,
-		    frameSlot.sharedHandle.ReleaseAndGetAddressOf());
+		    frameSlot.m_sharedHandle.ReleaseAndGetAddressOf());
 
-		if (FAILED(hr) || !frameSlot.sharedHandle.IsValid())
+		if (FAILED(hr) || !frameSlot.m_sharedHandle.IsValid())
 		{
 			return FAILED(hr) ? hr : E_HANDLE;
 		}
 
-		hr = frameSlot.texture->QueryInterface(IID_PPV_ARGS(frameSlot.keyedMutex.ReleaseAndGetAddressOf()));
-		if (FAILED(hr) || !frameSlot.keyedMutex)
+		hr = frameSlot.m_texture->QueryInterface(IID_PPV_ARGS(frameSlot.m_keyedMutex.ReleaseAndGetAddressOf()));
+		if (FAILED(hr) || !frameSlot.m_keyedMutex)
 		{
 			return FAILED(hr) ? hr : E_POINTER;
 		}
@@ -85,9 +87,9 @@ HRESULT CaptureFramePool::DestroyResources()
 
 	for (CapturedFrameSlot& frameSlot : m_resources)
 	{
-		frameSlot.keyedMutex.Reset();
-		frameSlot.texture.Reset();
-		frameSlot.sharedHandle.Close();
+		frameSlot.m_keyedMutex.Reset();
+		frameSlot.m_texture.Reset();
+		frameSlot.m_sharedHandle.Close();
 	}
 
 	return S_OK;
@@ -163,13 +165,13 @@ std::int32_t CaptureFramePool::Reserve()
 		Slot& slot = m_slots[index];
 
 		// 새 발행이 성공할 때까지 정지 화면의 최신 프레임을 보존한다.
-		if (index == m_latest || slot.busy || slot.references != 0)
+		if (index == m_latest || slot.m_busy || slot.m_references != 0)
 		{
 			continue;
 		}
 
 		// 찾으면 해당 슬롯을 busy 처리 한다.
-		slot.busy = true;
+		slot.m_busy = true;
 
 		return index;
 	}
@@ -185,7 +187,7 @@ void CaptureFramePool::CancelReservation(std::int32_t index)
 
 	std::lock_guard<std::mutex> lock(m_mutex);
 
-	m_slots[index].busy = false;
+	m_slots[index].m_busy = false;
 }
 
 HRESULT CaptureFramePool::LockSlotTexture(std::int32_t slotId, DWORD timeoutMs)
@@ -196,7 +198,7 @@ HRESULT CaptureFramePool::LockSlotTexture(std::int32_t slotId, DWORD timeoutMs)
 		return E_INVALIDARG;
 	}
 
-	IDXGIKeyedMutex* mutex = m_resources[slotId].keyedMutex.Get();
+	IDXGIKeyedMutex* mutex = m_resources[slotId].m_keyedMutex.Get();
 	if (!mutex)
 	{
 		return E_POINTER;
@@ -215,12 +217,12 @@ HRESULT CaptureFramePool::SubmitCopy(ID3D11DeviceContext& context, std::int32_t 
 
 	CapturedFrameSlot& slot = m_resources[slotId];
 
-	if (!slot.texture)
+	if (!slot.m_texture)
 	{
 		return E_POINTER;
 	}
 
-	context.CopyResource(slot.texture.Get(), &source);
+	context.CopyResource(slot.m_texture.Get(), &source);
 
 	return S_OK;
 }
@@ -233,7 +235,7 @@ HRESULT CaptureFramePool::UnlockSlotTexture(std::int32_t slotId)
 		return E_INVALIDARG;
 	}
 
-	IDXGIKeyedMutex* mutex = m_resources[slotId].keyedMutex.Get();
+	IDXGIKeyedMutex* mutex = m_resources[slotId].m_keyedMutex.Get();
 	if (!mutex)
 	{
 		return E_POINTER;
@@ -247,7 +249,7 @@ bool CaptureFramePool::Publish(std::int32_t index)
 	// 복사가 끝난 슬롯을 최신 프레임으로 공개
 	std::lock_guard<std::mutex> lock(m_mutex);
 
-	if (!m_open || index < 0 || index >= static_cast<std::int32_t>(SlotCount) || !m_slots[index].busy)
+	if (!m_open || index < 0 || index >= static_cast<std::int32_t>(SlotCount) || !m_slots[index].m_busy)
 	{
 		return false;
 	}
@@ -256,8 +258,8 @@ bool CaptureFramePool::Publish(std::int32_t index)
 
 	// 슬롯 상태 업데이트
 	Slot& slot = m_slots[index];
-	slot.frameId = ++m_frameId;
-	slot.busy = false;
+	slot.m_frameId = ++m_frameId;
+	slot.m_busy = false;
 
 	// 복사가 완료된 최신 프레임의 인덱스 업데이트
 	m_latest = index;
@@ -282,7 +284,7 @@ FrameLease CaptureFramePool::AcquireLatestLease()
 	}
 
 	// 풀에서 최신 인덱스 슬롯에 텍스처가 있는지 확인.
-	ID3D11Texture2D* texture = m_resources[m_latest].texture.Get();
+	ID3D11Texture2D* texture = m_resources[m_latest].m_texture.Get();
 	if (!texture)
 	{
 		return {};
@@ -290,23 +292,23 @@ FrameLease CaptureFramePool::AcquireLatestLease()
 
 	for (LeaseRecord& entry : m_leases)
 	{
-		if (entry.leaseId != 0)
+		if (entry.m_leaseId != 0)
 		{
 			// 0이 아니면 비어있는 기록이 아니므로 다음 비어있는 기록을 찾으러 간다.
 			continue;
 		}
 
 		// 기록과 텍스처 참조를 함께 확보한 뒤 RAII 객체에 인계한다.
-		entry = {m_latest, m_slots[m_latest].frameId, m_generation, ++m_nextLeaseId};
+		entry = {m_latest, m_slots[m_latest].m_frameId, m_generation, ++m_nextLeaseId};
 
 		// 해당 슬롯의 레퍼런스 카운트와 리스 카운트 증가.
-		++m_slots[m_latest].references;
+		++m_slots[m_latest].m_references;
 		++m_leaseCount;
 
 		// 텍스처가 해제되지 않도록 참조 추가
 		texture->AddRef();
 
-		return FrameLease(*this, texture, entry.slotId, entry.frameId, entry.generation, entry.leaseId);
+		return FrameLease(*this, texture, entry.m_slotId, entry.m_frameId, entry.m_generation, entry.m_leaseId);
 	}
 
 	return {};
@@ -320,7 +322,7 @@ HANDLE CaptureFramePool::GetSharedHandle(std::size_t index) const noexcept
 		return nullptr;
 	}
 
-	return m_resources[index].sharedHandle.Get();
+	return m_resources[index].m_sharedHandle.Get();
 }
 
 bool CaptureFramePool::ReleaseLease(const FrameLease& lease)
@@ -345,7 +347,7 @@ bool CaptureFramePool::ReleaseLease(const FrameLease& lease)
 			continue;
 		}
 
-		if (!lease.m_texture || lease.m_texture != m_resources[entry.slotId].texture.Get())
+		if (!lease.m_texture || lease.m_texture != m_resources[entry.m_slotId].m_texture.Get())
 		{
 			return false;
 		}
@@ -353,7 +355,7 @@ bool CaptureFramePool::ReleaseLease(const FrameLease& lease)
 		// 텍스처 참조를 해제한 뒤 슬롯 재사용과 종료 대기를 허용한다.
 		lease.m_texture->Release();
 
-		--m_slots[entry.slotId].references;
+		--m_slots[entry.m_slotId].m_references;
 
 		entry = {};
 

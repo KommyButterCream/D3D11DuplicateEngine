@@ -1,13 +1,13 @@
 #pragma once
 
-#include <memory> // for std::unique_ptr
-#include <cstdint> // for std::uint32_t, std::uint64_t
-
 #include "CommonTypes.h"
 #include "FrameLease.h"
 
+#include <cstdint> // for std::uint32_t, std::uint64_t
+#include <memory> // for std::unique_ptr
+
 class D3D11DuplicateEngine_Impl;
-class D3D11RenderEngine;
+class ID3D11ImmediateContextGate;
 
 using FrameCallback = void (*)(void* userData);
 
@@ -24,9 +24,12 @@ public:
 	D3D11DuplicateEngine(const D3D11DuplicateEngine&) = delete;
 	D3D11DuplicateEngine& operator=(const D3D11DuplicateEngine&) = delete;
 
-	// 호스트 소유의 캡처 전용 엔진을 사용하며 Shutdown 완료까지 유지해야 한다.
-	// lifecycle과 콜백 등록은 호스트 스레드에서 직렬화한다.
-	D3D11_DUPLICATE_ENGINE_API bool Initialize(D3D11RenderEngine& captureEngine, const CaptureConfig& config);
+	// 장치는 COM 참조로 유지한다. 같은 Immediate Context를 쓰는 모든 사용자가 게이트를 공유한다.
+	// 게이트는 Shutdown 완료까지 빌리며 캡처 전용 단일 스레드 사용 시에만 nullptr을 전달한다.
+	D3D11_DUPLICATE_ENGINE_API bool Initialize(
+	    ID3D11Device* device,
+	    const CaptureConfig& config,
+	    ID3D11ImmediateContextGate* contextGate);
 	// 콜백에서 호출하지 않는다. 소비 큐를 배출한 뒤 호출하며 남은 lease 반납을 기다린다.
 	D3D11_DUPLICATE_ENGINE_API void Shutdown();
 

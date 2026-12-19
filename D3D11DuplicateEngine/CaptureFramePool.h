@@ -1,17 +1,17 @@
 #pragma once
 
+#include "CommonTypes.h"
+#include "FrameLease.h"
+
+#include <wrl/client.h>
+#include <wrl/wrappers/corewrappers.h>
+
 #include <array> // for std::array
 #include <atomic> // for std::atomic_uint64_t
 #include <condition_variable> // for std::condition_variable
 #include <cstddef> // for std::size_t
 #include <cstdint> // for std::int32_t, std::uint64_t
 #include <mutex> // for std::mutex
-
-#include <wrl/client.h>
-#include <wrl/wrappers/corewrappers.h>
-
-#include "CommonTypes.h"
-#include "FrameLease.h"
 
 // GPU 리소스와 슬롯 사용권을 소유한다.
 // 실행 중에는 상태 변경을 잠그며, 리소스 생성·해제는 닫힌 풀에서 수행한다.
@@ -60,10 +60,10 @@ private:
 	// 슬롯을 사용하는 소비자의 사용권, 사용중이니 덮어쓰지 말라는 기록
 	struct LeaseRecord
 	{
-		std::int32_t slotId = -1;
-		std::uint64_t frameId = 0;
-		std::uint64_t generation = 0;   // 이전 실행에서 받은 Lease 와 구분하기 위한 generation
-		std::uint64_t leaseId = 0;
+		std::int32_t m_slotId = -1;
+		std::uint64_t m_frameId = 0;
+		std::uint64_t m_generation = 0;   // 이전 실행에서 받은 Lease 와 구분하기 위한 generation
+		std::uint64_t m_leaseId = 0;
 		bool operator==(const LeaseRecord&) const noexcept = default;
 	};
 
@@ -74,17 +74,17 @@ private:
 
 	struct CapturedFrameSlot
 	{
-		SharedTextureHandle sharedHandle; // 다른 D3D11 device에서 이 리소스를 열 때 사용하는 NT 공유 핸들
+		SharedTextureHandle m_sharedHandle; // 다른 D3D11 device에서 이 리소스를 열 때 사용하는 NT 공유 핸들
 
-		Microsoft::WRL::ComPtr<ID3D11Texture2D> texture; // 캡처 화면이 복사될 텍스처
-		Microsoft::WRL::ComPtr<IDXGIKeyedMutex> keyedMutex; // 서로 다른 device의 해당 리소스 접근 동기화
+		Microsoft::WRL::ComPtr<ID3D11Texture2D> m_texture; // 캡처 화면이 복사될 텍스처
+		Microsoft::WRL::ComPtr<IDXGIKeyedMutex> m_keyedMutex; // 서로 다른 device의 해당 리소스 접근 동기화
 	};
 
 	struct Slot
 	{
-		std::uint64_t frameId = 0;
-		std::size_t references = 0;
-		bool busy = false;
+		std::uint64_t m_frameId = 0;
+		std::size_t m_references = 0;
+		bool m_busy = false;
 	};
 
 	bool ReleaseLease(const FrameLease& lease);

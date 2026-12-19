@@ -1,6 +1,9 @@
 #include "pch.h"
+
 #include "DuplicateThread.h"
+
 #include "D3D11DuplicateEngine_Impl.h"
+#include "../../../Module/Core/Concurrency/WaitableTimer.h"
 
 #include <chrono> // for std::chrono::steady_clock, std::chrono::duration, std::chrono::duration_cast, std::chrono::ceil
 #include <cstdint> // for std::int64_t, std::uint64_t
@@ -9,8 +12,6 @@
 #include <stop_token> // for std::stop_token, std::stop_callback
 #include <system_error> // for std::system_error
 #include <thread> // for std::jthread
-
-#include "../../../Module/Core/Concurrency/WaitableTimer.h"
 
 DuplicateThread::DuplicateThread(D3D11DuplicateEngine_Impl& engine) noexcept
     : m_engine(engine)
