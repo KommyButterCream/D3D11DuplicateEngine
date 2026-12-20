@@ -247,6 +247,8 @@ HRESULT CaptureFramePool::UnlockSlotTexture(std::int32_t slotId)
 bool CaptureFramePool::Publish(std::int32_t index)
 {
 	// 복사가 끝난 슬롯을 최신 프레임으로 공개
+	// Latest-Only 방식으로 m_latest 를 갱신한다.
+
 	std::lock_guard<std::mutex> lock(m_mutex);
 
 	if (!m_open || index < 0 || index >= static_cast<std::int32_t>(SlotCount) || !m_slots[index].m_busy)
