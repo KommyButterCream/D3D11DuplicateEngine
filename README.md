@@ -1,25 +1,59 @@
 # D3D11DuplicateEngine
 
-## 프로젝트 설명
+**English** · [한국어](README.ko.md)
 
-DXGI Desktop Duplication API를 사용하는 화면 캡처 DLL이다. 데스크톱 프레임을 Direct3D 11 텍스처로 제공하며, 공유 텍스처와 화면 변경 영역 및 포인터 정보를 지원한다.
+D3D11DuplicateEngine captures a Windows display with the DXGI Desktop Duplication API. It publishes frames as shared Direct3D 11 textures for preview or encoding.
 
-## 빌드 환경
+## Features and API
 
-- Windows 10 또는 11 x64 및 Windows SDK
-- Visual Studio 2026의 **C++를 사용한 데스크톱 개발** 워크로드와 MSVC v145
-- C++20
+| API | Purpose |
+|---|---|
+| [D3D11DuplicateEngine](D3D11DuplicateEngine/D3D11DuplicateEngine.h) | Configure capture, run the capture thread and receive frame notifications. |
+| [CommonTypes](D3D11DuplicateEngine/CommonTypes.h) | Configure capture and handle state changes and errors. |
+| [FrameLease](D3D11DuplicateEngine/FrameLease.h) | Keep a frame slot in use while a consumer reads the texture. |
 
-## 저장소 배치와 빌드
+## Requirements
 
-다음 폴더를 같은 상위 폴더에 배치한다.
+- Windows 10 or 11 x64 and the Windows SDK
+- Visual Studio 2026 with **Desktop development with C++**, C++20 and MSVC v145
+- A Direct3D 11 capable graphics device for rendering or capture
+- No additional third-party SDK or custom environment variable is required.
+
+## Build
+
+Clone the following dependencies alongside `D3D11DuplicateEngine` under a directory named `Module`. [Core](https://github.com/KommyButterCream/Core) · [D3D11Engine](https://github.com/KommyButterCream/D3D11Engine)
 
 ```text
 Module/
 ├─ Core/
 ├─ D3D11Engine/
-├─ D3D11EngineInterface/
 └─ D3D11DuplicateEngine/
 ```
 
-Visual Studio 2026에서 `D3D11DuplicateEngine.sln`을 열고 `Debug|x64` 또는 `Release|x64`로 빌드한다. 결과 DLL은 솔루션의 `x64/Debug/` 또는 `x64/Release/`에 생성된다.
+From the repository root, build [D3D11DuplicateEngine.sln](D3D11DuplicateEngine.sln) in **Developer PowerShell for VS 2026**.
+
+```powershell
+msbuild D3D11DuplicateEngine.sln /p:Configuration=Release /p:Platform=x64 /p:PreferredToolArchitecture=x64
+```
+
+**Output** · `x64/Release/D3D11DuplicateEngine.dll`
+
+For a debug build, replace `Release` with `Debug` in the command and output path.
+
+## Integration
+
+Link `D3D11DuplicateEngine.lib` from the output directory and place `D3D11DuplicateEngine.dll` next to the application executable.
+
+1. Call `Initialize` with a D3D11 device and `CaptureConfig`. Share the same context gate with all users of a shared immediate context.
+2. Set the frame callback and call `StartThread`. A notification carries no frame ownership. Call `AcquireLatestFrame` to obtain a lease.
+3. Call `StopThread` outside the callback, drain consumer queues and release outstanding leases before `Shutdown`. Initialize again before restarting.
+
+## Related project
+
+[HoloLink](https://github.com/KommyButterCream/HoloLink) · [ServerSession.cpp](https://github.com/KommyButterCream/HoloLink/blob/main/src/HoloLink.Runtime/ServerSession.cpp)
+
+See how HoloLink acquires separate frame leases for preview and encoding.
+
+## License
+
+[MIT](LICENSE.txt) · Copyright (c) 2026 RYLYNN
