@@ -2,6 +2,12 @@
 
 **English** · [한국어](README.ko.md)
 
+![C++20](https://img.shields.io/badge/C%2B%2B20-00599C?style=flat-square&logo=cplusplus&logoColor=white)
+![Direct3D 11](https://img.shields.io/badge/Direct3D%2011-107C41?style=flat-square)
+![DXGI](https://img.shields.io/badge/DXGI-107C41?style=flat-square)
+![Desktop Duplication](https://img.shields.io/badge/Desktop%20Duplication-107C41?style=flat-square)
+[![MIT License](https://img.shields.io/badge/License-MIT-238636?style=flat-square)](LICENSE.txt)
+
 D3D11DuplicateEngine captures a Windows display with the DXGI Desktop Duplication API. It publishes frames as shared Direct3D 11 textures for preview or encoding.
 
 ## Features and API

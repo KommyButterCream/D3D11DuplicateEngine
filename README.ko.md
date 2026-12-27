@@ -2,6 +2,12 @@
 
 [English](README.md) · **한국어**
 
+![C++20](https://img.shields.io/badge/C%2B%2B20-00599C?style=flat-square&logo=cplusplus&logoColor=white)
+![Direct3D 11](https://img.shields.io/badge/Direct3D%2011-107C41?style=flat-square)
+![DXGI](https://img.shields.io/badge/DXGI-107C41?style=flat-square)
+![Desktop Duplication](https://img.shields.io/badge/Desktop%20Duplication-107C41?style=flat-square)
+[![MIT License](https://img.shields.io/badge/License-MIT-238636?style=flat-square)](LICENSE.txt)
+
 D3D11DuplicateEngine은 DXGI Desktop Duplication API로 Windows 디스플레이를 캡처합니다. 미리보기나 인코딩에 사용할 수 있도록 프레임을 Direct3D 11 공유 텍스처로 제공합니다.
 
 ## 주요 기능과 API
